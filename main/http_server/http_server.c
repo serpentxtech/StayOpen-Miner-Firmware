@@ -2068,6 +2068,23 @@ static esp_err_t GET_system_info(httpd_req_t * req)
         heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     cJSON_AddNumberToObject(root, "largestBlockInternal",
         heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+
+    /*
+     * largestBlockDma above is instantaneous: two polls are two snapshots,
+     * and comparing them as if they were a floor reads noise as a trend.
+     * This is the smallest it has been seen since boot, sampled every 2 s,
+     * with the free DMA bytes beside it and when it happened. Absent until
+     * the first sample. An upper bound on the true minimum -- see main.c.
+     */
+    {
+        size_t blk, blk_free;
+        uint32_t blk_at;
+        if (heap_dma_block_floor(&blk, &blk_free, &blk_at)) {
+            cJSON_AddNumberToObject(root, "minLargestBlockDma", blk);
+            cJSON_AddNumberToObject(root, "minLargestBlockDmaFree", blk_free);
+            cJSON_AddNumberToObject(root, "minLargestBlockDmaUptime", blk_at);
+        }
+    }
     cJSON_AddNumberToObject(root, "coreVoltage", GLOBAL_STATE->HEALTH_MODULE.voltage);
     cJSON_AddNumberToObject(root, "frequency", GLOBAL_STATE->asic_freqency);
 #ifdef CONFIG_BC04_INDIVIDUAL_FREQ

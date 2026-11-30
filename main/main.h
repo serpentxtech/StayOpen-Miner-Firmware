@@ -33,4 +33,12 @@ void analyze_task_memory(void);
 void heap_mark(const char *stage);
 bool heap_watermark_moved(void);
 
+/*
+ * The smallest largest-free-DMA-block those two have sampled since boot, the
+ * free DMA bytes read beside it, and the uptime in seconds when it was set.
+ * Sampled, so an upper bound on the true minimum -- see main.c. Returns
+ * false until the first sample.
+ */
+bool heap_dma_block_floor(size_t *largest, size_t *free_at, uint32_t *at_s);
+
 #endif /* MAIN_H_ */

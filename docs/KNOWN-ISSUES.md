@@ -1155,6 +1155,25 @@ internal trio in `/api/system/info`, and the heap marks carry both. PSRAM is
 registered on this chip without a DMA capability, so `MALLOC_CAP_DMA` is
 internal DRAM and nothing else -- the query is unambiguous.
 
+**`largestBlockDma` is instantaneous, so it is not a floor.** It comes from
+`heap_caps_get_largest_free_block()`; only the two `minFreeHeap*` fields are
+minima since boot. Comparing two polls of it reads noise as a trend: a BC04
+read 6,912, then 5,120, then 9,216 -- the last two minutes apart -- across
+thirty hours in which its `minFreeHeapDma` did not move one byte. IDF keeps
+no minimum for the largest block, so the firmware now keeps one:
+`minLargestBlockDma`, with `minLargestBlockDmaFree` (free DMA bytes read
+beside it, which says fragmented or exhausted) and `minLargestBlockDmaUptime`
+(seconds since boot when it was set, which says start-up or later). Absent
+until the first sample.
+
+It is **sampled**, every 2 s from the health loop and at each start-up heap
+mark, so it is an upper bound on the true minimum: a dip that opens and
+closes inside a TLS read -- where esp-aes actually asks -- falls between
+samples. It makes readings comparable; it cannot say whether a given request
+will fail. The entry below records that the sampled block does not predict
+that, and that telling the candidate causes apart needs an instrumented
+allocation.
+
 One boot, with the task stacks trimmed:
 
 | at | internal free / largest / min | DMA free / largest / min |

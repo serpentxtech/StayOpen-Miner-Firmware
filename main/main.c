@@ -259,6 +259,73 @@ void analyze_task_memory(void) {
  * can be read on a board with no serial attached.
  */
 /*
+ * The smallest largest-free-DMA-block seen since boot.
+ *
+ * largestBlockDma in the API is heap_caps_get_largest_free_block(), an
+ * instantaneous reading, so two polls of it are two snapshots and not a
+ * floor. A BC04 read 6,912, then 5,120, then 9,216 -- the last two minutes
+ * apart -- across thirty hours in which its minFreeHeapDma did not move one
+ * byte. IDF keeps a minimum for free bytes and none for the largest block,
+ * so this keeps one.
+ *
+ * It is sampled, not tracked. The samples come from the two readers that
+ * already exist: every pass of the health loop (2 s) and each heap_mark()
+ * during start-up. A dip that opens and closes between two samples -- the
+ * inside of a TLS read, which is exactly where esp-aes asks for its buffers
+ * -- is never seen, so this is an upper bound on the true minimum.
+ * docs/KNOWN-ISSUES.md already records that the sampled block does not
+ * predict whether a given request succeeds; telling the candidate causes
+ * apart needs an instrumented allocation. What this does give is a figure
+ * that can be compared from one reading to the next, which the
+ * instantaneous one cannot.
+ *
+ * The free-DMA figure beside it is read a moment after the block, not at the
+ * same instant, and says whether the pool was fragmented or exhausted at its
+ * worst sampled moment. The uptime says when -- start-up, or later.
+ *
+ * Costs about 20 bytes of internal .bss and one heap walk per health pass.
+ * Two writers (app_main through heap_mark, then the health task), so the
+ * three values are updated together under a lock and read the same way.
+ */
+static portMUX_TYPE s_dma_floor_lock = portMUX_INITIALIZER_UNLOCKED;
+static size_t s_dma_block_floor = SIZE_MAX;
+static size_t s_dma_block_floor_free;
+static uint32_t s_dma_block_floor_at_s;
+
+static void dma_block_floor_sample(size_t largest)
+{
+    /*
+     * Unlocked first look: the floor only ever falls, so a stale read is
+     * always at or above the true value and can never skip a real fall.
+     */
+    if (largest >= s_dma_block_floor) {
+        return;
+    }
+    /* Read before taking the lock: the heap calls take locks of their own. */
+    size_t free_now = heap_caps_get_free_size(MALLOC_CAP_DMA);
+    uint32_t at_s = (uint32_t) (esp_timer_get_time() / 1000000);
+
+    portENTER_CRITICAL(&s_dma_floor_lock);
+    if (largest < s_dma_block_floor) {
+        s_dma_block_floor = largest;
+        s_dma_block_floor_free = free_now;
+        s_dma_block_floor_at_s = at_s;
+    }
+    portEXIT_CRITICAL(&s_dma_floor_lock);
+}
+
+bool heap_dma_block_floor(size_t *largest, size_t *free_at, uint32_t *at_s)
+{
+    portENTER_CRITICAL(&s_dma_floor_lock);
+    bool have = s_dma_block_floor != SIZE_MAX;
+    *largest = s_dma_block_floor;
+    *free_at = s_dma_block_floor_free;
+    *at_s = s_dma_block_floor_at_s;
+    portEXIT_CRITICAL(&s_dma_floor_lock);
+    return have;
+}
+
+/*
  * DMA figures as well as internal, on the same line.
  *
  * MALLOC_CAP_8BIT|MALLOC_CAP_INTERNAL is not the pool that fails. It counts
@@ -278,6 +345,10 @@ void analyze_task_memory(void) {
  */
 void heap_mark(const char *stage)
 {
+    /* Read once, so the line and the floor sample are the same reading. */
+    size_t dma_blk = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
+    dma_block_floor_sample(dma_blk);
+
     ESP_LOGI("MEMORY", "[%8lld ms] %-22s internal free %u, largest block %u, "
                        "min since boot %u | DMA free %u, largest %u, min %u",
              esp_timer_get_time() / 1000, stage,
@@ -285,7 +356,7 @@ void heap_mark(const char *stage)
              (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_DMA),
-             (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned) dma_blk,
              (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_DMA));
 }
 
@@ -308,6 +379,13 @@ bool heap_watermark_moved(void)
     static size_t floor_internal = SIZE_MAX;
     static size_t floor_dma = SIZE_MAX;
 
+    /*
+     * The largest-block floor is sampled on every pass, ahead of the early
+     * return below, because it can fall while both free-byte floors hold.
+     */
+    size_t dma_blk = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
+    dma_block_floor_sample(dma_blk);
+
     size_t now_int = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     size_t now_dma = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA);
 
@@ -319,15 +397,24 @@ bool heap_watermark_moved(void)
     floor_internal = now_int < floor_internal ? now_int : floor_internal;
     floor_dma = now_dma < floor_dma ? now_dma : floor_dma;
 
+    /* The largest-block floor rides on this line rather than one of its own:
+     * every line costs two mallocs from the pool being measured. */
+    size_t blk_floor, blk_floor_free;
+    uint32_t blk_floor_at;
+    if (!heap_dma_block_floor(&blk_floor, &blk_floor_free, &blk_floor_at)) {
+        blk_floor = dma_blk;
+    }
     ESP_LOGW("MEMORY", "[%8lld ms] %s floor fell -- internal min %u (free %u, "
-                       "largest %u) | DMA min %u (free %u, largest %u)",
+                       "largest %u) | DMA min %u (free %u, largest %u, "
+                       "largest-block floor %u)",
              esp_timer_get_time() / 1000, which,
              (unsigned) floor_internal,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
              (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
              (unsigned) floor_dma,
              (unsigned) heap_caps_get_free_size(MALLOC_CAP_DMA),
-             (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+             (unsigned) dma_blk,
+             (unsigned) blk_floor);
     return true;
 }
 
