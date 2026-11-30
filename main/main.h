@@ -41,4 +41,29 @@ bool heap_watermark_moved(void);
  */
 bool heap_dma_block_floor(size_t *largest, size_t *free_at, uint32_t *at_s);
 
+/* Seconds since boot when the internal and DMA free-byte floors last fell, as
+ * noticed by the health loop (up to ~2 s late), and how many times either has
+ * fallen. False until the loop's first pass. */
+bool heap_floor_times(uint32_t *internal_at_s, uint32_t *dma_at_s, uint32_t *moves);
+
+/* One allocation that failed outright. free_bytes and largest are for the
+ * requested caps, read in the hook, and only when heap_read is true (not read
+ * from an ISR). func is IDF's __func__ for the allocator that failed. */
+typedef struct {
+    uint32_t size;
+    uint32_t caps;
+    const char *func;
+    int64_t at_us;
+    uint32_t free_bytes;
+    uint32_t largest;
+    bool heap_read;
+} heap_alloc_fail_t;
+
+/* Registers the failed-allocation hook. Call once, first thing in app_main. */
+void heap_alloc_fail_install(void);
+
+/* Failures since boot; copies the first and last into either pointer that is
+ * not NULL. Both records are meaningless while the count is 0. */
+uint32_t heap_alloc_failures(heap_alloc_fail_t *first, heap_alloc_fail_t *last);
+
 #endif /* MAIN_H_ */

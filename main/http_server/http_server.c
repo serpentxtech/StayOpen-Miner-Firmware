@@ -2180,6 +2180,38 @@ static esp_err_t GET_system_info(httpd_req_t * req)
             cJSON_AddNumberToObject(root, "minLargestBlockDmaUptime", blk_at);
         }
     }
+    {
+        /* When the two free-byte floors were set, so a collapse can be dated
+         * after the log line about it has left the ring. */
+        uint32_t int_at, dma_at, moves;
+        if (heap_floor_times(&int_at, &dma_at, &moves)) {
+            cJSON_AddNumberToObject(root, "minFreeHeapInternalUptime", int_at);
+            cJSON_AddNumberToObject(root, "minFreeHeapDmaUptime", dma_at);
+            cJSON_AddNumberToObject(root, "heapFloorMoves", moves);
+        }
+
+        /* Allocations that failed outright since boot. Always present, so a
+         * 0 is a reading and not a missing field; the records only once
+         * there is something in them. */
+        heap_alloc_fail_t first, last;
+        uint32_t fails = heap_alloc_failures(&first, &last);
+        cJSON_AddNumberToObject(root, "allocFailures", fails);
+        for (int i = 0; fails > 0 && i < 2; i++) {
+            const heap_alloc_fail_t *r = (i == 0) ? &first : &last;
+            cJSON *o = cJSON_AddObjectToObject(root, i == 0 ? "allocFailFirst" : "allocFailLast");
+            if (o == NULL) {
+                break;
+            }
+            cJSON_AddNumberToObject(o, "size", r->size);
+            cJSON_AddNumberToObject(o, "caps", r->caps);
+            cJSON_AddStringToObject(o, "func", r->func ? r->func : "?");
+            cJSON_AddNumberToObject(o, "uptimeMs", (double) (r->at_us / 1000));
+            if (r->heap_read) {
+                cJSON_AddNumberToObject(o, "free", r->free_bytes);
+                cJSON_AddNumberToObject(o, "largest", r->largest);
+            }
+        }
+    }
     cJSON_AddNumberToObject(root, "coreVoltage", GLOBAL_STATE->HEALTH_MODULE.voltage);
     cJSON_AddNumberToObject(root, "frequency", GLOBAL_STATE->asic_freqency);
 #ifdef CONFIG_BC04_INDIVIDUAL_FREQ

@@ -1198,6 +1198,29 @@ to back. The 2 s largest-block sampler saw neither the old dip nor this one,
 as its own entry above says it would not. `GET /api/system/info` is built the
 same way at smaller scale and has not been measured.
 
+**Failed allocations are now counted, and the floors dated.** The
+instrumented allocation asked for below now exists: a
+`heap_caps_register_failed_alloc_callback` hook, installed first thing in
+`app_main`, counts every allocation that fails outright and keeps the first
+and the last -- size, caps, the IDF allocator that failed, uptime in ms, and
+free bytes and largest block for the requested caps at that moment. The API
+serves `allocFailures` (always present, so 0 is a reading) and
+`allocFailFirst` / `allocFailLast` once there is something in them; the
+health loop prints one `MEMORY` line when the count moves. IDF fires the hook
+only on a final failure, so plain `malloc` spilling from internal RAM to
+PSRAM never counts. The hook runs from IRAM, takes a `_SAFE` spinlock, never
+logs or allocates, and reads the heap only from task context (`free` and
+`largest` are omitted when it ran in an ISR). A DMA failure also feeds
+`minLargestBlockDma`, which is the one sample of that floor taken at the
+moment that matters.
+
+`minFreeHeapInternalUptime` / `minFreeHeapDmaUptime` (seconds) and
+`heapFloorMoves` say when the free-byte floors last fell, as noticed by the
+2 s health loop. A time at the loop's first pass means "during start-up, at
+or before this". Internal minus DMA is the RTC-fast region's own minimum
+(internal, not DMA, used last): it reading near zero is what showed the
+history collapse was real exhaustion.
+
 One boot, with the task stacks trimmed:
 
 | at | internal free / largest / min | DMA free / largest / min |

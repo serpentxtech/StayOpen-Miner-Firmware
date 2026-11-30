@@ -12,6 +12,8 @@
 #include "esp_netif.h"
 #include "esp_netif_ip_addr.h"
 #include "esp_timer.h"       /* esp_timer_get_time(), for the heap marks */
+#include "esp_heap_caps.h"   /* the failed-allocation hook */
+#include "esp_attr.h"        /* IRAM_ATTR */
 #include "esp_task.h"        /* ESP_TASK_MAIN_STACK: the config size + padding */
 #include "esp_wifi.h"
 #include "mbedtls/platform.h"
@@ -326,6 +328,117 @@ bool heap_dma_block_floor(size_t *largest, size_t *free_at, uint32_t *at_s)
 }
 
 /*
+ * When the two free-byte floors last fell, in seconds since boot.
+ *
+ * minFreeHeapInternal / minFreeHeapDma say how low the pool went and never
+ * when. On 2026-11-30 a BC01 floor fell from 8,935 to 159 bytes sometime in an
+ * eleven-hour window, and the WARN line that dated it had long since left the
+ * log ring, so the time had to be reconstructed from a shell history. These
+ * keep it.
+ *
+ * Set by heap_watermark_moved() on the health loop, so a time is when the
+ * loop noticed, up to one pass (~2 s) after the fact. The loop's first pass
+ * counts as a move from "no floor yet", so a floor dated at that pass means
+ * "during start-up, at or before this". Under the block-floor lock so the
+ * three values are read together.
+ */
+static uint32_t s_floor_internal_at_s;
+static uint32_t s_floor_dma_at_s;
+static uint32_t s_floor_moves;
+
+bool heap_floor_times(uint32_t *internal_at_s, uint32_t *dma_at_s, uint32_t *moves)
+{
+    portENTER_CRITICAL(&s_dma_floor_lock);
+    *internal_at_s = s_floor_internal_at_s;
+    *dma_at_s = s_floor_dma_at_s;
+    *moves = s_floor_moves;
+    portEXIT_CRITICAL(&s_dma_floor_lock);
+    return *moves > 0;
+}
+
+/*
+ * Every allocation that finally fails, counted, with the first and the last
+ * kept whole.
+ *
+ * This is the instrumented allocation docs/KNOWN-ISSUES.md says is needed:
+ * sampling the heap every 2 s cannot see a dip that opens and closes inside a
+ * TLS read, and cannot say whether anything actually failed there. IDF calls
+ * this hook only when an allocation has failed outright -- heap_caps_malloc
+ * and its relatives, heap_caps_aligned_alloc (the esp-aes bounce buffer), and
+ * plain malloc only once its PSRAM fallback has failed too -- so routine
+ * spill from internal RAM to PSRAM never lands here.
+ *
+ * What is safe inside it, because IDF gives no guarantee about the caller:
+ *   - it can run in an ISR, so no logging, no allocation, no mutex; the
+ *     record is taken under a spinlock with the _SAFE variants;
+ *   - it can in principle run with the flash cache off, so it lives in IRAM,
+ *     and keeps the time as raw microseconds rather than dividing (a 64-bit
+ *     divide is a library call);
+ *   - the heap is read (free bytes and largest block for the requested caps)
+ *     only from a task, where the cache is on; those functions are in flash
+ *     and take the heap locks, which IDF has released before calling here.
+ * function_name is IDF's own __func__, a string constant, so keeping the
+ * pointer is safe.
+ *
+ * The health loop prints one line when the count moves, and the API serves
+ * the count and both records. About 60 bytes of internal .bss.
+ */
+static portMUX_TYPE s_alloc_fail_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_alloc_fail_count;
+static heap_alloc_fail_t s_alloc_fail_first;
+static heap_alloc_fail_t s_alloc_fail_last;
+
+static IRAM_ATTR void alloc_failed_hook(size_t size, uint32_t caps, const char *function_name)
+{
+    heap_alloc_fail_t r;
+    r.size = (uint32_t) size;
+    r.caps = caps;
+    r.func = function_name;
+    r.at_us = esp_timer_get_time();
+    r.free_bytes = 0;
+    r.largest = 0;
+    r.heap_read = false;
+
+    if (!xPortInIsrContext()) {
+        r.free_bytes = (uint32_t) heap_caps_get_free_size(caps);
+        r.largest = (uint32_t) heap_caps_get_largest_free_block(caps);
+        r.heap_read = true;
+        /* The one reading of the block floor taken at the moment that
+         * matters, rather than between two health passes. */
+        if (caps & MALLOC_CAP_DMA) {
+            dma_block_floor_sample(r.largest);
+        }
+    }
+
+    portENTER_CRITICAL_SAFE(&s_alloc_fail_lock);
+    if (s_alloc_fail_count == 0) {
+        s_alloc_fail_first = r;
+    }
+    s_alloc_fail_last = r;
+    s_alloc_fail_count++;
+    portEXIT_CRITICAL_SAFE(&s_alloc_fail_lock);
+}
+
+void heap_alloc_fail_install(void)
+{
+    heap_caps_register_failed_alloc_callback(alloc_failed_hook);
+}
+
+uint32_t heap_alloc_failures(heap_alloc_fail_t *first, heap_alloc_fail_t *last)
+{
+    portENTER_CRITICAL_SAFE(&s_alloc_fail_lock);
+    uint32_t n = s_alloc_fail_count;
+    if (first != NULL) {
+        *first = s_alloc_fail_first;
+    }
+    if (last != NULL) {
+        *last = s_alloc_fail_last;
+    }
+    portEXIT_CRITICAL_SAFE(&s_alloc_fail_lock);
+    return n;
+}
+
+/*
  * DMA figures as well as internal, on the same line.
  *
  * MALLOC_CAP_8BIT|MALLOC_CAP_INTERNAL is not the pool that fails. It counts
@@ -386,6 +499,26 @@ bool heap_watermark_moved(void)
     size_t dma_blk = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
     dma_block_floor_sample(dma_blk);
 
+    /*
+     * Failed allocations, one line per pass in which the count moved. The
+     * hook itself cannot log; this is where it is reported. The line costs
+     * two mallocs, and right after a failure those may fail too -- which
+     * the count will then show, and nothing worse.
+     */
+    static uint32_t fails_seen;
+    heap_alloc_fail_t fail;
+    uint32_t fails = heap_alloc_failures(NULL, &fail);
+    if (fails != fails_seen) {
+        ESP_LOGW("MEMORY", "allocation failed %lu time(s) since boot (+%lu) -- last: "
+                           "%lu bytes, caps 0x%08lx, in %s, at %lld ms, free %ld, largest %ld",
+                 (unsigned long) fails, (unsigned long) (fails - fails_seen),
+                 (unsigned long) fail.size, (unsigned long) fail.caps,
+                 fail.func ? fail.func : "?", fail.at_us / 1000,
+                 fail.heap_read ? (long) fail.free_bytes : -1L,
+                 fail.heap_read ? (long) fail.largest : -1L);
+        fails_seen = fails;
+    }
+
     size_t now_int = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     size_t now_dma = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA);
 
@@ -394,6 +527,18 @@ bool heap_watermark_moved(void)
     }
     const char *which = (now_int < floor_internal && now_dma < floor_dma) ? "both"
                       : (now_dma < floor_dma) ? "DMA" : "internal";
+
+    uint32_t now_s = (uint32_t) (esp_timer_get_time() / 1000000);
+    portENTER_CRITICAL(&s_dma_floor_lock);
+    if (now_int < floor_internal) {
+        s_floor_internal_at_s = now_s;
+    }
+    if (now_dma < floor_dma) {
+        s_floor_dma_at_s = now_s;
+    }
+    s_floor_moves++;
+    portEXIT_CRITICAL(&s_dma_floor_lock);
+
     floor_internal = now_int < floor_internal ? now_int : floor_internal;
     floor_dma = now_dma < floor_dma ? now_dma : floor_dma;
 
@@ -401,9 +546,7 @@ bool heap_watermark_moved(void)
      * every line costs two mallocs from the pool being measured. */
     size_t blk_floor, blk_floor_free;
     uint32_t blk_floor_at;
-    if (!heap_dma_block_floor(&blk_floor, &blk_floor_free, &blk_floor_at)) {
-        blk_floor = dma_blk;
-    }
+    (void) heap_dma_block_floor(&blk_floor, &blk_floor_free, &blk_floor_at);
     ESP_LOGW("MEMORY", "[%8lld ms] %s floor fell -- internal min %u (free %u, "
                        "largest %u) | DMA min %u (free %u, largest %u, "
                        "largest-block floor %u)",
@@ -753,6 +896,8 @@ static bool create_task_checked(GlobalState *state, TaskFunction_t fn,
 
 void app_main(void)
 {
+    /* First, so a failure anywhere in start-up is counted. Allocates nothing. */
+    heap_alloc_fail_install();
     init_logging_system();
     enable_mining_logs();
 
