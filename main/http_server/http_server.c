@@ -57,6 +57,7 @@
 #include "mbedtls/sha256.h"
 
 #include "esp_heap_caps.h"
+#include <stdarg.h>
 #include <time.h>
 #include <sys/time.h>
 #include "vcore.h"
@@ -1856,6 +1857,108 @@ float roundToPrecision(float value, int precision) {
  * point was taken -- lets the browser place the whole series against its own
  * clock, which is the only one it can plot live points against anyway.
  */
+/*
+ * The history reply is written straight to the socket in chunks instead of
+ * being built as a cJSON tree. A tree costs one malloc per value, and with
+ * SPIRAM_MALLOC_ALWAYSINTERNAL at 8192 every one of those lands in internal
+ * RAM first: 720 points is four arrays of 720 nodes, all alive until the
+ * blocking send returns. Measured 2026-11-30 on BC01: one request of only 74
+ * points took the internal and DMA floors down 3,224 bytes each with free
+ * internal at ~30 KB beforehand, i.e. a ~20 KB transient; the 720-point
+ * requests made while diagnosing took BC01 to 159 / 115 bytes and BC04 to
+ * 259 / 215. Anything DMA-only asked for in that window -- the esp-aes
+ * bounce buffer of a TLS read -- fails. The dashboard's own chart asks for
+ * 180 points every time it loads.
+ *
+ * Both buffers here are PSRAM, and the writer allocates nothing per value.
+ */
+#define HISTORY_STREAM_BUFSIZE 1024
+
+typedef struct {
+    httpd_req_t * req;
+    char * buf;
+    size_t len;
+    esp_err_t err;
+} history_stream_t;
+
+static void history_stream_flush(history_stream_t * s)
+{
+    if (s->err == ESP_OK && s->len > 0) {
+        s->err = httpd_resp_send_chunk(s->req, s->buf, s->len);
+    }
+    s->len = 0;
+}
+
+static void history_stream_printf(history_stream_t * s, const char * fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void history_stream_printf(history_stream_t * s, const char * fmt, ...)
+{
+    /* Two tries: as-is, then after flushing. Every piece written here is a
+     * key or one number, far shorter than the buffer, so the second always
+     * fits; if it somehow did not, the reply is abandoned rather than sent
+     * truncated. */
+    for (int attempt = 0; attempt < 2 && s->err == ESP_OK; attempt++) {
+        size_t room = HISTORY_STREAM_BUFSIZE - s->len;
+        va_list ap;
+        va_start(ap, fmt);
+        int n = vsnprintf(s->buf + s->len, room, fmt, ap);
+        va_end(ap);
+        if (n < 0) {
+            s->err = ESP_FAIL;
+            return;
+        }
+        if ((size_t) n < room) {
+            s->len += (size_t) n;
+            return;
+        }
+        if (attempt == 0) {
+            history_stream_flush(s);
+        } else {
+            s->err = ESP_ERR_INVALID_SIZE;
+        }
+    }
+}
+
+/* One array of the reply. An empty bucket is a gap, not a zero: the chart
+ * should break the line there rather than draw a dive to the floor that
+ * never happened. null is how it says so. Numbers print as cJSON printed
+ * them -- integers bare, power with its one decimal only when non-zero. */
+static void history_stream_array(history_stream_t * s, const char * key,
+                                 const history_sample_t * samples,
+                                 uint32_t count, int field)
+{
+    history_stream_printf(s, ",\"%s\":[", key);
+    for (uint32_t i = 0; i < count; i++) {
+        const char * sep = (i == 0) ? "" : ",";
+        const history_sample_t * x = &samples[i];
+        if (!x->valid) {
+            history_stream_printf(s, "%snull", sep);
+            continue;
+        }
+        switch (field) {
+        case 0:
+            history_stream_printf(s, "%s%u", sep, (unsigned) x->hashrate_gh);
+            break;
+        case 1:
+            history_stream_printf(s, "%s%d", sep, (int) x->board_c);
+            break;
+        case 2:
+            history_stream_printf(s, "%s%d", sep, (int) x->vr_c);
+            break;
+        default:
+            if (x->power_dw % 10 == 0) {
+                history_stream_printf(s, "%s%u", sep, (unsigned) (x->power_dw / 10));
+            } else {
+                history_stream_printf(s, "%s%u.%u", sep, (unsigned) (x->power_dw / 10),
+                                      (unsigned) (x->power_dw % 10));
+            }
+            break;
+        }
+    }
+    history_stream_printf(s, "]");
+}
+
 static esp_err_t GET_system_history(httpd_req_t * req)
 {
     if (is_network_allowed(req) != ESP_OK) {
@@ -1891,8 +1994,12 @@ static esp_err_t GET_system_history(httpd_req_t * req)
         }
     }
 
-    history_sample_t * samples = calloc(points, sizeof(history_sample_t));
-    if (samples == NULL) {
+    history_sample_t * samples = heap_caps_calloc(points, sizeof(history_sample_t),
+                                                  MALLOC_CAP_SPIRAM);
+    char * out = heap_caps_malloc(HISTORY_STREAM_BUFSIZE, MALLOC_CAP_SPIRAM);
+    if (samples == NULL || out == NULL) {
+        free(samples);
+        free(out);
         httpd_resp_send_500(req);
         return ESP_OK;
     }
@@ -1900,44 +2007,32 @@ static esp_err_t GET_system_history(httpd_req_t * req)
     uint32_t interval = HISTORY_INTERVAL_SECONDS;
     uint32_t count = history_query(window, points, samples, &interval);
 
-    cJSON * root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "interval", interval);
-    cJSON_AddNumberToObject(root, "sampleInterval", HISTORY_INTERVAL_SECONDS);
-    cJSON_AddNumberToObject(root, "retention", HISTORY_RETENTION_SECONDS);
-    cJSON_AddNumberToObject(root, "span", history_span_seconds());
-    cJSON_AddNumberToObject(root, "age", history_age_seconds());
-    cJSON_AddNumberToObject(root, "count", count);
+    httpd_resp_set_type(req, "application/json");
 
-    cJSON * hashrate = cJSON_AddArrayToObject(root, "hashrate");
-    cJSON * temp     = cJSON_AddArrayToObject(root, "temp");
-    cJSON * vr       = cJSON_AddArrayToObject(root, "vrTemp");
-    cJSON * power    = cJSON_AddArrayToObject(root, "power");
-
-    for (uint32_t i = 0; i < count; i++) {
-        /* An empty bucket is a gap, not a zero: the chart should break the
-         * line there rather than draw a dive to the floor that never
-         * happened. null is how it says so. */
-        if (samples[i].valid) {
-            cJSON_AddItemToArray(hashrate, cJSON_CreateNumber(samples[i].hashrate_gh));
-            cJSON_AddItemToArray(temp,     cJSON_CreateNumber(samples[i].board_c));
-            cJSON_AddItemToArray(vr,       cJSON_CreateNumber(samples[i].vr_c));
-            cJSON_AddItemToArray(power,    cJSON_CreateNumber(samples[i].power_dw / 10.0));
-        } else {
-            cJSON_AddItemToArray(hashrate, cJSON_CreateNull());
-            cJSON_AddItemToArray(temp,     cJSON_CreateNull());
-            cJSON_AddItemToArray(vr,       cJSON_CreateNull());
-            cJSON_AddItemToArray(power,    cJSON_CreateNull());
-        }
-    }
+    history_stream_t s = { .req = req, .buf = out, .len = 0, .err = ESP_OK };
+    history_stream_printf(&s,
+        "{\"interval\":%lu,\"sampleInterval\":%lu,\"retention\":%lu,"
+        "\"span\":%lu,\"age\":%lu,\"count\":%lu",
+        (unsigned long) interval, (unsigned long) HISTORY_INTERVAL_SECONDS,
+        (unsigned long) HISTORY_RETENTION_SECONDS,
+        (unsigned long) history_span_seconds(),
+        (unsigned long) history_age_seconds(), (unsigned long) count);
+    history_stream_array(&s, "hashrate", samples, count, 0);
+    history_stream_array(&s, "temp",     samples, count, 1);
+    history_stream_array(&s, "vrTemp",   samples, count, 2);
+    history_stream_array(&s, "power",    samples, count, 3);
+    history_stream_printf(&s, "}");
+    history_stream_flush(&s);
 
     free(samples);
+    free(out);
 
-    httpd_resp_set_type(req, "application/json");
-    const char * body = cJSON_PrintUnformatted(root);
-    httpd_resp_sendstr(req, body);
-    free((void *)body);
-    cJSON_Delete(root);
-
+    if (s.err != ESP_OK) {
+        /* Headers and part of the body may already be on the wire; the only
+         * honest end is to drop the connection, as the log handler does. */
+        return ESP_FAIL;
+    }
+    httpd_resp_send_chunk(req, NULL, 0);
     return ESP_OK;
 }
 

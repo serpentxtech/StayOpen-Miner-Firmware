@@ -1174,6 +1174,30 @@ will fail. The entry below records that the sampled block does not predict
 that, and that telling the candidate causes apart needs an instrumented
 allocation.
 
+**`GET /api/system/history` drained internal RAM, and is fixed (2026-11-30).**
+It built its reply as a cJSON tree: four arrays of up to 720 nodes, one
+`malloc` per value, all alive until the blocking send returned -- and with
+`SPIRAM_MALLOC_ALWAYSINTERNAL` at 8192 every node went to internal RAM first.
+Two 720-point requests made while diagnosing took a BC01 from 8,935 / 1,147
+(internal / DMA minimum, 31 h into a boot) to **159 / 115**, and a BC04 that
+had not moved one byte in 30 h from 1,627 / 527 to **259 / 215**. The RTC-fast
+region, which is internal but not DMA and is used last, went from 7,788 free
+to 44 -- so internal RAM was genuinely exhausted at that moment, not an
+artefact of summing per-heap minima. A controlled test on BC01 settled it:
+across one 74-point request both minima fell **3,224 bytes** while a 20 s
+control beside it moved 0. The dashboard chart asks for 180 points every time
+it loads, so ordinary use did a smaller version of the same thing, and
+anything DMA-only asked for in that window -- the esp-aes bounce buffer of a
+TLS read -- would have failed.
+
+The handler now streams the reply in chunks from a 1 KB PSRAM buffer, with
+the sample buffer in PSRAM too, and allocates nothing per value. Same keys,
+same order, same number formatting. Re-tested on BC01 at 77 points: **0 bytes**
+on both minima across one request and across three 720-point requests back
+to back. The 2 s largest-block sampler saw neither the old dip nor this one,
+as its own entry above says it would not. `GET /api/system/info` is built the
+same way at smaller scale and has not been measured.
+
 One boot, with the task stacks trimmed:
 
 | at | internal free / largest / min | DMA free / largest / min |
