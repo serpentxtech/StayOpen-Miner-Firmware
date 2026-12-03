@@ -17,6 +17,7 @@
 #include "esp_task.h"        /* ESP_TASK_MAIN_STACK: the config size + padding */
 #include "esp_wifi.h"
 #include "mbedtls/platform.h"
+#include "cJSON.h"
 #include <stdlib.h>
 #include <time.h>
 
@@ -705,6 +706,40 @@ void free_psram(void *ptr) {
 }
 
 /*
+ * Every cJSON tree in the firmware goes to PSRAM.
+ *
+ * cJSON allocates one node per value and one copy per key, all small, and
+ * with SPIRAM_MALLOC_ALWAYSINTERNAL at 8192 plain malloc put every one of
+ * them in internal RAM. GET /api/system/info alone built ~10.7 KB of tree
+ * plus a print buffer that doubled to just under 8 KB -- 15-18 KB of the
+ * ~29 KB internal RAM a running board has free, once every 10 s while the
+ * dashboard is open. Measured on a BC01: 30 info requests took 564 bytes off
+ * both the internal and the DMA floor, a 20 s control took none. That is the
+ * pool the esp-aes bounce buffer needs.
+ *
+ * No cJSON user runs in an ISR or with the cache off, and nothing hands a
+ * cJSON buffer to DMA (see the change that added this). Internal RAM is the
+ * fallback when PSRAM is full. heap_caps_malloc_prefer is variadic, hence
+ * the wrapper. Custom hooks turn off cJSON's realloc path, so printing grows
+ * by copy -- in PSRAM, where that costs nothing that matters.
+ */
+static void *cjson_psram_malloc(size_t size)
+{
+    return heap_caps_malloc_prefer(size, 2,
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                   MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+static void cjson_psram_install(void)
+{
+    cJSON_Hooks hooks = {
+        .malloc_fn = cjson_psram_malloc,
+        .free_fn = heap_caps_free,
+    };
+    cJSON_InitHooks(&hooks);
+}
+
+/*
  * The mining path logs at debug level: every job dequeued, every nonce the
  * ASIC returns with its difficulty, every share submitted and the pool's
  * answer. That is the view ESP-Miner and its forks give, and without it the
@@ -908,6 +943,8 @@ void app_main(void)
 
     // use PSRAM because TLS costs a lot of internal RAM
     mbedtls_platform_set_calloc_free(psram_calloc, free_psram);
+    /* Before any task exists: cJSON_InitHooks writes an unlocked global. */
+    cjson_psram_install();
 
     esp_err_t ret = esp_register_shutdown_handler(restart_callback);
     if (ret != ESP_OK) {

@@ -1196,7 +1196,36 @@ same order, same number formatting. Re-tested on BC01 at 77 points: **0 bytes**
 on both minima across one request and across three 720-point requests back
 to back. The 2 s largest-block sampler saw neither the old dip nor this one,
 as its own entry above says it would not. `GET /api/system/info` is built the
-same way at smaller scale and has not been measured.
+same way at smaller scale; see the next entry.
+
+**`GET /api/system/info` did the same, and every cJSON tree now lives in
+PSRAM (2026-12-03).** The reply is only ~3.9 KB, but it was built as 155
+cJSON nodes, 152 copied keys and 41 copied strings -- about 10.7 KB -- and
+then printed into a buffer that doubled to just under 8 KB, so internal RAM
+too: 15-18.5 KB at the peak of each request, against ~29.5 KB free on a
+running board. The dashboard asks for it every 10 s while it is open, so the
+floor ended up roughly at "free memory minus one info request". Measured on a
+BC01 24.6 h into a boot: a 20 s control moved neither floor; 30 sequential
+requests took **564 bytes** off both the internal and the DMA floor (equal,
+so the dip was in DMA-capable DRAM); free bytes were the same before and
+after, so a low point, not a leak.
+
+`app_main` now installs cJSON hooks that allocate from PSRAM first and fall
+back to internal RAM only when PSRAM is full, before any task exists. That
+covers every handler and the stratum parser as well. Nothing that uses cJSON
+runs in an ISR or with the cache disabled, nothing hands a cJSON buffer to
+DMA, and the NVS writes fed from parsed values bounce through the stack.
+Custom hooks turn off cJSON's realloc path, so the info reply is printed with
+`cJSON_PrintBuffered` at 4,608 bytes instead of a chain of copies, and a
+failed print returns 500 instead of sending a null pointer.
+
+Same test after the change, on both boards shortly after boot: control,
+30 sequential and 4x5 parallel requests all **0** on the internal, DMA and
+largest-block floors -- meaningful because the old peak was bigger than the
+gap between free memory and the floor. Start-up improved with it, one boot
+each: BC01 **17,503 / 9,715** (previous boot 8,415 / 627); BC04 **14,675 /
+6,887** with the smallest free DMA block at 3,456 (previous boots 307 / 51,
+and a 1,472-byte block -- under what esp-aes needs).
 
 **Failed allocations are now counted, and the floors dated.** The
 instrumented allocation asked for below now exists: a

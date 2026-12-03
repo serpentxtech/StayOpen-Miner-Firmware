@@ -2444,7 +2444,14 @@ static esp_err_t GET_system_info(httpd_req_t * req)
     free(ntp_server);
     free(ntp_server_backup);
 
-    const char * sys_info = cJSON_Print(root);
+    /* One buffer sized for the usual ~3.9 KB reply instead of a chain of
+     * doublings and a final copy. Still grows if it has to. */
+    const char * sys_info = cJSON_PrintBuffered(root, 4608, 1);
+    if (sys_info == NULL) {
+        cJSON_Delete(root);
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
     httpd_resp_sendstr(req, sys_info);
     free((char *)sys_info);
     cJSON_Delete(root);
