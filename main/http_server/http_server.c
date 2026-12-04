@@ -3785,7 +3785,14 @@ esp_err_t get_system_info_cgi_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "get_system_info_cgi_handler");
     cJSON *system_info = get_system_info_cgi_json(GLOBAL_STATE);
 
-    const char *resp = cJSON_Print(system_info);
+    const char *resp = system_info ? cJSON_Print(system_info) : NULL;
+    if (resp == NULL) {
+        /* Out of memory building or printing the reply. strlen(NULL) here
+         * used to take the board down. */
+        cJSON_Delete(system_info);
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, resp, strlen(resp));
 
@@ -3825,7 +3832,13 @@ esp_err_t get_voltage_cgi_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "enable", "true");
     cJSON_AddStringToObject(root, "voltage", tmp_str);
 
-    char *resp = cJSON_Print(root);
+    char *resp = root ? cJSON_Print(root) : NULL;
+    if (resp == NULL) {
+        /* Out of memory; strlen(NULL) here used to take the board down. */
+        cJSON_Delete(root);
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, resp, strlen(resp));
 
