@@ -183,8 +183,8 @@ Three routes, in order of how little you need on your machine.
 
 | | |
 |---|---|
-| **Browser** | [Web flasher](https://serpentxsf.github.io/StayOpen-Miner-Firmware/flasher/) — Chrome or Edge on a desktop, nothing to install |
-| **esptool** | [Latest release](https://github.com/SerpentXSF/StayOpen-Miner-Firmware/releases/latest) — full, app-only, web-UI-only and OTA images, with `SHA256SUMS` |
+| **Browser** | [Web flasher](https://decentralized-mining.gitlab.io/StayOpen-Miner-Firmware/flasher/) — Chrome or Edge on a desktop, nothing to install |
+| **esptool** | [Latest release](https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/releases/permalink/latest) — full, app-only, web-UI-only and OTA images, with `SHA256SUMS` |
 | **From source** | [Building](#building) below, ESP-IDF 5.5.1 |
 
 **Read [the eFuse warning](#status) before flashing anything.** On a retail BC01
@@ -207,7 +207,7 @@ if your miner is behind it offers the right files for your board with a
 **Download** button beside each. Nothing to pick and nothing to match up.
 
 **The manual way.** Download from the
-[latest release](https://github.com/SerpentXSF/StayOpen-Miner-Firmware/releases/latest)
+[latest release](https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/releases/permalink/latest)
 and upload one of these on the same page:
 
 | File | Updates |
@@ -257,7 +257,7 @@ flash the `-full.bin` instead.
 Requires **ESP-IDF 5.5.1** or later.
 
 ```bash
-git clone https://github.com/SerpentXSF/StayOpen-Miner-Firmware.git
+git clone https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware.git
 cd StayOpen-Miner-Firmware
 python tools/build_board.py bc01
 ```
@@ -349,7 +349,7 @@ python tools/ota_tool.py inspect update.bin
 
 ## Tuning it after you flash
 
-[**Stay Open Hashrate Benchmark**](https://github.com/SerpentXSF/StayOpen-Hashrate-Benchmark)
+[**Stay Open Hashrate Benchmark**](https://gitlab.com/decentralized-mining/StayOpen-Hashrate-Benchmark)
 finds the voltage this firmware runs best at, measuring each setting over a
 twenty-minute window and confirming the winner with a soak.
 

@@ -55,6 +55,9 @@ REDIRECT = """<!doctype html>
 """
 
 
+PAGES_CI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitlab-pages-ci.yml")
+
+
 def git(*args, data=None):
     out = subprocess.run(["git"] + list(args), cwd=ROOT, input=data,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -394,6 +397,11 @@ def main():
     root = [
         ("100644", "blob", blob_bytes(b"", "nojekyll"), ".nojekyll"),
         ("100644", "blob", blob_bytes(REDIRECT.encode(), "index"), "index.html"),
+        # GitLab Pages builds the site from a job in the served branch itself,
+        # and this branch is regenerated wholesale, so the job has to be
+        # written back every time or the first publish after it was added
+        # stops the site updating.
+        ("100644", "blob", blob(PAGES_CI), ".gitlab-ci.yml"),
         ("040000", "tree", mktree(flasher), "flasher"),
     ]
 

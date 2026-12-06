@@ -528,8 +528,9 @@ export {
     TIMER_WORKER
 };
 
-/* GitHub repo consulted for firmware/web release checks.
- * Was the vendor's HammerMiner/BC04-* repositories, which this build
- * does not track. Change here if the repository is renamed. */
-export const UPDATE_REPO_WWW = "SerpentXSF/StayOpen-Miner-Firmware";
-export const UPDATE_REPO_APP = "SerpentXSF/StayOpen-Miner-Firmware";
+/* GitLab project consulted for firmware/web release checks.
+ * Was github.com/SerpentXSF/StayOpen-Miner-Firmware until that account was
+ * suspended in December 2026, and before that the vendor's HammerMiner/BC04-*
+ * repositories, which this build does not track. One project carries both
+ * images, so one request answers both halves of the check. */
+export const UPDATE_REPO = "decentralized-mining/StayOpen-Miner-Firmware";

@@ -85,8 +85,8 @@
       <p>If <code>secure_boot_en</code> is set, stop. The ESP32-S3 is a socketed
       LilyGO T-Display-S3, so fitting a fresh module runs this firmware with no
       exploit and leaves your original untouched &mdash; see
-      <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/SECURE-BOOT.md">SECURE-BOOT.md</a> and
-      <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/HARDWARE-SWAP.md">HARDWARE-SWAP.md</a>.</p>
+      <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/SECURE-BOOT.md">SECURE-BOOT.md</a> and
+      <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/HARDWARE-SWAP.md">HARDWARE-SWAP.md</a>.</p>
     </div>
   </div>
 
@@ -121,7 +121,7 @@
       <p>So <strong>plug in a cable and it works</strong>. If you would rather
       set up over WiFi, the miner also raises an access point named
       <code>HAMMER_xxxx</code> on first boot.</p>
-      <p><a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/KNOWN-ISSUES.md">KNOWN-ISSUES.md</a>
+      <p><a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/KNOWN-ISSUES.md">KNOWN-ISSUES.md</a>
       has the measurements, including the four wrong theories that came first.</p>
     </div>
 
@@ -134,7 +134,7 @@
       Do not assume it is open. Ask the device:</p>
       <pre>esptool.py --port COM3 get_security_info</pre>
       <p>If <code>secure_boot_en</code> is set, stop and read
-      <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/SECURE-BOOT.md">SECURE-BOOT.md</a>.
+      <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/SECURE-BOOT.md">SECURE-BOOT.md</a>.
       The module is socketed on this board too.</p>
     </div>
   </div>
@@ -192,7 +192,7 @@
     device on the way through, and ticking that box erases them after all.</p>
     <p>Two protections in this firmware are known <em>not</em> to work, and
     both are documented rather than hidden:
-    <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/HARDWARE-SAFETY.md">HARDWARE-SAFETY.md</a>
+    <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/HARDWARE-SAFETY.md">HARDWARE-SAFETY.md</a>
     lists what stands between a fault and a damaged board, what has actually
     been tested, and what has not. Read it before you leave a miner
     unattended.</p>
@@ -233,7 +233,7 @@
   <table>
     <tr><th>Build from source</th>
         <td>ESP-IDF 5.5.1.
-        <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware">Full source</a>,
+        <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware">Full source</a>,
         GPL-3.0.</td></tr>
     <tr><th>Flash with esptool</th>
         <td><code>esptool.py --chip esp32s3 write_flash <span id="esptool-file">0x0 stay-open-bc01-full.bin</span></code></td></tr>
@@ -246,7 +246,7 @@
         never erases the flash, so it is the safer way to update.</td></tr>
   </table>
   <p>Every file, with digests, is on the
-  <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/releases/latest">releases page</a>.</p>
+  <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/releases/permalink/latest">releases page</a>.</p>
 
   <footer>
     GPL-3.0. This firmware descends from
@@ -254,7 +254,7 @@
     <a href="https://github.com/BitMaker-hub/NerdMiner_v2">NerdMiner</a>,
     <a href="https://github.com/bitaxeorg/ESP-Miner">ESP-Miner</a>
     and the work of Open Source Miners United —
-    <a href="https://github.com/SerpentXSF/StayOpen-Miner-Firmware/blob/main/docs/CREDITS.md">who they are</a>.
+    <a href="https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware/-/blob/main/docs/CREDITS.md">who they are</a>.
   </footer>
 </main>
 <script>

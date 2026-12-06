@@ -203,7 +203,7 @@ def build_config(board):
     sh([sys.executable, gen, "generate", src, out, "0x6000"])
 
 
-REPO_URL = "https://github.com/SerpentXSF/StayOpen-Miner-Firmware"
+REPO_URL = "https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware"
 
 
 def source_offer(ver):

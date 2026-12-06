@@ -6,7 +6,7 @@ import SecuritySettings from "@/components/SecuritySettings.vue";
 import {onMounted, ref} from "vue";
 import {MinerStatusData} from "@/api/type.ts";
 import {useI18n} from "vue-i18n";
-import { WEB_VERSION, UPDATE_REPO_WWW, UPDATE_REPO_APP } from "../util/const.ts";
+import { WEB_VERSION, UPDATE_REPO } from "../util/const.ts";
 import {useAppStore} from "@/store";
 import {getMinerStatus, URL as APP_URL} from "@/api";
 import {showNotificationLoading, validData} from "@/util/utils.ts";
@@ -48,8 +48,9 @@ const otaChecking = ref<boolean>(false);
  * The interface carries its own version series (1.6.4), so the only honest
  * comparison is against another web version. Releases now publish theirs in
  * the notes as an HTML comment -- invisible when rendered, and readable here
- * because api.github.com sends CORS headers for the release body. Release
- * assets send none, which is also why the file itself cannot be fetched.
+ * because the GitLab releases API sends CORS headers for the release body, as
+ * api.github.com did. Asset downloads send none, which is also why the file
+ * itself cannot be fetched.
  */
 /*
  * Anchored to its own line, and the LAST match wins, because the first
@@ -362,6 +363,39 @@ const pickUpdateAsset = (assets: any[] | undefined, kind: 'app' | 'www') => {
   return bins.find((a: any) => wanted(a.name)) || null;
 };
 
+/*
+ * The newest stable release, from GitLab, in the GitHub shape the check below
+ * was written against.
+ *
+ * The releases moved to GitLab when the GitHub account was suspended. GitLab
+ * has no /releases/latest that returns JSON, but it lists releases newest
+ * first by release date, so the first stable one is the latest. It has no
+ * prerelease flag either -- upcoming_release means "dated in the future",
+ * which is a different thing -- so a tag ending -rc/-alpha/-beta/-pre counts
+ * as a prerelease, as it would have been marked on GitHub. Asset links carry
+ * no size; nothing here read one.
+ */
+const fetchLatestRelease = async (ts: number) => {
+  const res = await axios.get(
+    `https://gitlab.com/api/v4/projects/${encodeURIComponent(UPDATE_REPO)}/releases?per_page=20&t=${ts}`);
+  const rel = (Array.isArray(res.data) ? res.data : []).find((r: any) =>
+    r && !r.upcoming_release && !/-(rc|alpha|beta|pre)/i.test(r.tag_name || ''));
+  if (!rel) {
+    return { data: null };
+  }
+  return {
+    data: {
+      tag_name: rel.tag_name,
+      body: rel.description || '',
+      html_url: rel._links?.self || '',
+      assets: (rel.assets?.links || []).map((l: any) => ({
+        name: l.name,
+        browser_download_url: l.direct_asset_url || l.url,
+      })),
+    },
+  };
+};
+
 const checkGithubUpdates = async () => {
   otaChecking.value = true;
   checkOtaStatus.value = sel('remote_ota_checking');
@@ -379,10 +413,9 @@ const checkGithubUpdates = async () => {
   const ts = Date.now();
   
   try {
-    const [webRes, fwRes] = await Promise.allSettled([
-      axios.get(`https://api.github.com/repos/${UPDATE_REPO_WWW}/releases/latest?t=${ts}`),
-      axios.get(`https://api.github.com/repos/${UPDATE_REPO_APP}/releases/latest?t=${ts}`)
-    ]);
+    /* One project carries both images: one request, read twice. */
+    const latest = fetchLatestRelease(ts);
+    const [webRes, fwRes] = await Promise.allSettled([latest, latest]);
 
     /*
      * "Could not ask" is not "up to date", and this used to report it as one.
@@ -455,7 +488,7 @@ const checkGithubUpdates = async () => {
         const marks = [...(webRes.value.data.body || '').matchAll(WEB_VERSION_RE)];
         const releaseWeb = marks.length ? marks[marks.length - 1][1].trim() : '';
 
-        remoteWebReleaseUrl.value = webRes.value.data.html_url || `https://github.com/${UPDATE_REPO_WWW}/releases/tag/${webRes.value.data.tag_name}`;
+        remoteWebReleaseUrl.value = webRes.value.data.html_url || `https://gitlab.com/${UPDATE_REPO}/-/releases/${webRes.value.data.tag_name}`;
         remoteWebNotes.value = webRes.value.data.body || '';
 
         /*
@@ -534,7 +567,7 @@ const checkGithubUpdates = async () => {
         const localFw = minerStatusRef.value?.version || '0';
         if (isVersionNewer(gitFwVersion, localFw)) {
           remoteFwUrl.value = binAsset.browser_download_url;
-          remoteFwReleaseUrl.value = fwRes.value.data.html_url || `https://github.com/${UPDATE_REPO_APP}/releases/tag/${fwRes.value.data.tag_name}`;
+          remoteFwReleaseUrl.value = fwRes.value.data.html_url || `https://gitlab.com/${UPDATE_REPO}/-/releases/${fwRes.value.data.tag_name}`;
           remoteFwVersion.value = gitFwVersion;
           remoteFwNotes.value = fwRes.value.data.body || '';
           foundUpdate = true;

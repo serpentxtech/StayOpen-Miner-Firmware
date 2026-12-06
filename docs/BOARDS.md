@@ -217,7 +217,7 @@ Provisioning templates are per board, for the same reason the build
 directories are: `config.cvs.example` for a BC01, `config.bc04.cvs.example` for
 a BC04. One file edited by hand for whichever board is in front of you is how
 a BC01 ends up at 0.996 V. The
-[benchmark](https://github.com/SerpentXSF/StayOpen-Hashrate-Benchmark) now has
+[benchmark](https://gitlab.com/decentralized-mining/StayOpen-Hashrate-Benchmark) now has
 a BC04 profile and has been run against one.
 
 ### What tuning is worth on a BC04
