@@ -21,7 +21,12 @@ import { default as langZh } from '@/i18n/zh.ts'
 //
 // The rule, since stating it twice has not been enough: the commit that
 // changes anything under axe-os/src bumps this line in the same commit.
-const WEB_VERSION = '1.6.8 20261111';
+//
+// 1.6.9 is the GitLab move (87a7e0f), which broke that rule a fourth time:
+// the update check, its two messages and UPDATE_REPO changed under 1.6.8,
+// and both boards were flashed with it before the guard in
+// test_web_version_guard.py pointed it out.
+const WEB_VERSION = '1.6.9 20261206';
 
 // [新增] 机型配置接口
 export interface ModelConfig {
