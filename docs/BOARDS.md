@@ -354,11 +354,31 @@ ships with Ethernet **on**.
 ## Releases
 
 ```bash
-python tools/ship.py bc01 bc04 --push --github
+python tools/ship.py bc01 bc04 --push --release
 ```
 
 That builds every board, packages it, publishes the flasher and cuts the
-GitHub release, all at the version the build produced. Doing those as four
+release on GitLab, all at the version the build produced. Release files go to
+the project's package registry and the release links to them; each file's
+sha256 is checked after upload. Add `--github` to publish the same release to
+the GitHub mirror as well. Both places are checked before either is written
+to, so a GitHub refusal publishes nothing.
+
+The GitHub account was suspended on 2026-12-06. Until it is back, ship without
+`--github`. Once it is, bring the mirror up to date in one step:
+
+```bash
+python tools/mirror_github.py            # lists what is missing, changes nothing
+python tools/mirror_github.py --apply --pages
+```
+
+That fast-forwards `main`, pushes every tag GitLab has, force-pushes the
+flasher branch, and recreates each missing release with the same notes and
+files. The files are downloaded from GitLab and checked against the sha256
+the package registry recorded and against `SHA256SUMS`, so the copy is
+byte-identical. It never forces `main` or moves a tag: if GitHub has
+something GitLab does not, it stops and says so. `python tools/forge.py`
+reports whether each place is reachable. Doing those as four
 separate commands is how they drift: the flasher once served 2.0.15 while the
 newest release was 2.0.14 and carried BC01 files only, so a BC04 owner reading
 the releases page would have concluded the board was unsupported while the
