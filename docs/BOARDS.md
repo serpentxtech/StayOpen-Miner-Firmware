@@ -379,9 +379,11 @@ python tools/mirror_github.py --apply --pages
 That fast-forwards `main`, pushes every tag GitLab has, force-pushes the
 flasher branch, and recreates each missing release with the same notes and
 files. The files are downloaded from GitLab and checked against the sha256
-the package registry recorded and against `SHA256SUMS`, so the copy is
-byte-identical. It never forces `main` or moves a tag: if GitHub has
-something GitLab does not, it stops and says so. `python tools/forge.py`
+the package registry recorded and against `SHA256SUMS`, and a file missing
+from either is a stop, so the copy is byte-identical. It never forces `main`
+or moves a tag: if GitHub's `main` has commits GitLab's lacks, or GitHub has
+a tag GitLab does not or at another commit, it stops and says so. Releases
+only GitHub has, the ones from before the move, are left as they are. `python tools/forge.py`
 reports whether each place is reachable. Doing those as four
 separate commands is how they drift: the flasher once served 2.0.15 while the
 newest release was 2.0.14 and carried BC01 files only, so a BC04 owner reading

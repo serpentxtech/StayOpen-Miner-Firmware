@@ -17,11 +17,20 @@ Set it up once per clone, from any published Stay Open update image (an
     python tools/ota_pad.py setup <update image>
 
 The firmware build (main/CMakeLists.txt), make_release.py and
-`ota_tool.py pack` all read the same file.
+`ota_tool.py pack` all read the same file, and all of them check it against
+PAD_SHA256 below. A file that is merely well-formed is not enough: a wrong
+pad builds firmware and update images that agree with each other, so every
+check that compares the two passes, while no miner in the field accepts the
+images and miners flashed with that firmware refuse every real update.
+
+A relative STAYOPEN_OTA_PAD_FILE is taken from the top of the tree, the same
+as the build takes it. The build reads the variable when it configures, so
+after changing it run `python tools/build_board.py <board> reconfigure`.
 
     python tools/ota_pad.py            # show which file is used and whether it is valid
 """
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -31,13 +40,20 @@ ENV_VAR = "STAYOPEN_OTA_PAD_FILE"
 DEFAULT_FILE = os.path.join(ROOT, "ota-pad.hex")
 PAD_SIZE = 16
 
+# SHA-256 of the pad written as 32 lowercase hex digits. The hex text rather
+# than the raw bytes, because CMake can only hash a string and the build has
+# to reach the same answer. Publishing it reveals nothing: the input is a
+# 128-bit value. main/CMakeLists.txt carries the same digest.
+PAD_SHA256 = "bffe7b546cbf83af57db7be1c28381f490218c7dd0e607acfce8030d1d624ecc"
+
 
 class PadError(Exception):
     pass
 
 
 def pad_path():
-    return os.environ.get(ENV_VAR) or DEFAULT_FILE
+    path = os.environ.get(ENV_VAR) or DEFAULT_FILE
+    return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
 def parse(text):
@@ -53,6 +69,9 @@ def parse(text):
         raise PadError("not hex")
     if len(pad) != PAD_SIZE:
         raise PadError("holds %d bytes, not %d" % (len(pad), PAD_SIZE))
+    if hashlib.sha256(pad.hex().encode()).hexdigest() != PAD_SHA256:
+        raise PadError("holds 16 bytes, but not the pad the miners use "
+                       "(its SHA-256 does not match PAD_SHA256)")
     return pad
 
 

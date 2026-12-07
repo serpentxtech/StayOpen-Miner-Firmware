@@ -10,13 +10,16 @@ gitlab.com/decentralized-mining. If the account comes back, this copies
 everything published since then across, unchanged:
 
 1. main, and every tag GitLab has, pushed to the `github` remote. Never
-   forced: if GitHub has commits or tags GitLab does not, that is a
-   divergence a person has to look at, and this stops and says so.
+   forced: if GitHub's main has commits GitLab's does not, or GitHub has
+   a tag GitLab does not or at a different commit, that is a divergence a
+   person has to look at, and this stops and says so. Releases that only
+   GitHub has are left alone: the ones from before the move are expected.
 2. Every GitLab release GitHub does not have, oldest first, with the same
    title, notes and files. Each file is downloaded from the GitLab package
    registry and checked against the sha256 the registry recorded and against
-   the release's own SHA256SUMS before it is uploaded. Nothing is rebuilt,
-   so the GitHub copy is byte-for-byte the GitLab release.
+   the release's own SHA256SUMS before it is uploaded, and a file missing
+   from either stops it. Nothing is rebuilt, so the GitHub copy is
+   byte-for-byte the GitLab release.
 3. With --pages, the gh-pages branch (the web flasher) force-pushed, since
    that branch is replaced wholesale on every publish by design.
 
@@ -137,6 +140,12 @@ def main():
     if gl_tags is None or gh_tags is None:
         sys.exit("cannot read tags: %s" % (err or err2))
     new_tags = []
+    only_github = sorted(set(gh_tags) - set(gl_tags))
+    if only_github:
+        sys.exit("GitHub has tag%s GitLab does not: %s. Look at both before "
+                 "mirroring. Nothing was changed."
+                 % ("" if len(only_github) == 1 else "s",
+                    ", ".join(r[10:] for r in only_github)))
     for ref, sha in sorted(gl_tags.items()):
         if ref not in gh_tags:
             new_tags.append(ref)
@@ -187,21 +196,37 @@ def main():
             download(link.get("direct_asset_url") or link["url"], dest)
             got = forge.sha256_file(dest)
             want = stored.get(name)
-            if want and got not in want:
+            # Fail closed: a file the registry has no record of is not
+            # verified by it, so it is a stop, not a pass.
+            if not want:
+                sys.exit("%s is linked from %s but the package registry has "
+                         "no record of it. Stopped before publishing %s."
+                         % (name, tag, tag))
+            if got not in want:
                 sys.exit("%s downloaded as %s; the registry recorded %s. "
                          "Stopped before publishing %s."
                          % (name, got, sorted(want), tag))
             paths.append(dest)
         sums = os.path.join(work, "SHA256SUMS")
-        if os.path.isfile(sums):
-            with open(sums, encoding="utf-8") as fh:
-                for line in fh:
-                    parts = line.split()
-                    if len(parts) == 2:
-                        f = os.path.join(work, parts[1].lstrip("*"))
-                        if os.path.isfile(f) and forge.sha256_file(f) != parts[0]:
-                            sys.exit("%s does not match SHA256SUMS. Stopped "
-                                     "before publishing %s." % (parts[1], tag))
+        if not os.path.isfile(sums):
+            sys.exit("%s has no SHA256SUMS. Stopped before publishing it."
+                     % tag)
+        listed = {}
+        with open(sums, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 2:
+                    listed[parts[1].lstrip("*")] = parts[0]
+        for p in paths:
+            name = os.path.basename(p)
+            if name == "SHA256SUMS":
+                continue
+            if name not in listed:
+                sys.exit("%s is not listed in SHA256SUMS. Stopped before "
+                         "publishing %s." % (name, tag))
+            if forge.sha256_file(p) != listed[name]:
+                sys.exit("%s does not match SHA256SUMS. Stopped before "
+                         "publishing %s." % (name, tag))
         notes = os.path.join(work, "notes.md")
         with open(notes, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(r.get("description") or "")

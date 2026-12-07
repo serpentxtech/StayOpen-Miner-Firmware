@@ -271,6 +271,7 @@ These binaries were built from:
 
     git clone %(url)s.git
     git checkout %(commit)s
+    python tools/ota_pad.py setup <any -www-ota.bin published with this file>
     python tools/build_board.py <board>
     python tools/make_release.py <board>
 
@@ -296,13 +297,23 @@ came from where are in NOTICE.md and docs/PROVENANCE.md in the source tree.
 
 You are entitled to the complete source for these binaries, to modify it and
 to redistribute it under the same licence. Everything needed to rebuild them
-is in the repository above at the commit named; nothing is withheld and no
-part of the build depends on anything unpublished.
+is in the repository above at the commit named, with one exception that is
+published here rather than there: the 16-byte pad of the vendor's OTA update
+container, which the miner's updater needs. It is not written out in the
+source tree, but every update image published alongside this file carries it
+(so does any stock vendor update image), and the ota_pad.py step above
+recovers it with no key and checks it against the SHA-256 the source tree
+records:
+
+    %(pad_sha)s  (SHA-256 of the pad as 32 lowercase hex digits)
+
+Nothing is withheld and no part of the build depends on anything unpublished.
 """ % {
         "ver": ver,
         "url": REPO_URL,
         "commit": commit,
         "dirty": "\n    (built from a tree with uncommitted changes)" if dirty else "",
+        "pad_sha": ota_pad.PAD_SHA256,
     }
 
     with open(os.path.join(DIST, "SOURCE.txt"), "w",

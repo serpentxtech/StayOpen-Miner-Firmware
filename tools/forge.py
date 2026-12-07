@@ -64,6 +64,13 @@ class ForgeError(Exception):
     pass
 
 
+class ReleaseUnverified(ForgeError):
+    """The release was created, then could not be confirmed.
+
+    Distinct from ForgeError because the caller must not report it as
+    "nothing was published": the release is live."""
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -250,7 +257,10 @@ class GitLab:
         if released_at:
             body["released_at"] = released_at
         self.api("projects/%d/releases" % self.id, method="POST", body=body)
-        self.verify_release(tag, sha, [os.path.basename(p) for p in paths])
+        try:
+            self.verify_release(tag, sha, [os.path.basename(p) for p in paths])
+        except ForgeError as exc:
+            raise ReleaseUnverified(str(exc))
 
     def verify_release(self, tag, sha, names):
         rel = self.api("projects/%d/releases/%s"
@@ -312,7 +322,10 @@ class GitHub:
         if latest is not None:
             args.append("--latest=%s" % ("true" if latest else "false"))
         self.gh(*(args + list(paths)))
-        self.verify_release(tag, [os.path.basename(p) for p in paths])
+        try:
+            self.verify_release(tag, [os.path.basename(p) for p in paths])
+        except ForgeError as exc:
+            raise ReleaseUnverified(str(exc))
 
     def verify_release(self, tag, names):
         out = self.gh("release", "view", tag, "--repo", self.repo,

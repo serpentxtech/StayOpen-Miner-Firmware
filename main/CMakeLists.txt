@@ -130,8 +130,12 @@ idf_component_register(
 # published update image carries it; `python tools/ota_pad.py setup <image>`
 # recovers it from one with no key. Only needed with the obfuscated container.
 if(CONFIG_STAYOPEN_OTA_OBFUSCATED)
+    # A relative path is taken from the top of the tree, as tools/ota_pad.py
+    # takes it. The variable is read at configure time only: after changing
+    # it, reconfigure.
     if(DEFINED ENV{STAYOPEN_OTA_PAD_FILE} AND NOT "$ENV{STAYOPEN_OTA_PAD_FILE}" STREQUAL "")
-        set(OTA_PAD_FILE "$ENV{STAYOPEN_OTA_PAD_FILE}")
+        get_filename_component(OTA_PAD_FILE "$ENV{STAYOPEN_OTA_PAD_FILE}" ABSOLUTE
+                               BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
     else()
         get_filename_component(OTA_PAD_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../ota-pad.hex" ABSOLUTE)
     endif()
@@ -156,7 +160,15 @@ if(CONFIG_STAYOPEN_OTA_OBFUSCATED)
     if(NOT OTA_PAD_DIGITS EQUAL 32)
         message(FATAL_ERROR "${OTA_PAD_FILE} holds ${OTA_PAD_DIGITS} hex digits, not 32.\n" ${OTA_PAD_HELP})
     endif()
-    string(REGEX REPLACE "([0-9A-Fa-f][0-9A-Fa-f])" "0x\\1, " OTA_PAD_BYTES "${OTA_PAD_TEXT}")
+    # Well-formed is not enough: a wrong pad builds firmware and update
+    # images that agree with each other and that no fielded miner accepts.
+    # Same digest as PAD_SHA256 in tools/ota_pad.py, over the lowercase hex.
+    string(TOLOWER "${OTA_PAD_TEXT}" OTA_PAD_TEXT)
+    string(SHA256 OTA_PAD_DIGEST "${OTA_PAD_TEXT}")
+    if(NOT OTA_PAD_DIGEST STREQUAL "bffe7b546cbf83af57db7be1c28381f490218c7dd0e607acfce8030d1d624ecc")
+        message(FATAL_ERROR "${OTA_PAD_FILE} holds 16 bytes, but not the pad the miners use.\n" ${OTA_PAD_HELP})
+    endif()
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1, " OTA_PAD_BYTES "${OTA_PAD_TEXT}")
 
     set(OTA_PAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/ota_pad")
     file(WRITE "${OTA_PAD_DIR}/ota_pad.h.tmp"

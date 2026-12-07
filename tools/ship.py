@@ -347,6 +347,13 @@ def check_web_version_bumped(head=None):
     return sha
 
 
+def on_remote_branch(branch_output, remote):
+    """Does `git branch --remotes --contains` output name a branch of
+    `remote`? Matched per line, so origin/github-x is not a github branch."""
+    return any(line.strip().split(" -> ")[0].startswith(remote + "/")
+               for line in branch_output.splitlines())
+
+
 def main():
     argv = sys.argv[1:]
     if "--notes-file" in argv:
@@ -549,11 +556,15 @@ def main():
         on_remote = subprocess.run(
             ["git", "branch", "--remotes", "--contains", head_sha],
             cwd=ROOT, capture_output=True, text=True)
-        if not on_remote.stdout.strip():
-            sys.exit("refusing to publish %s: %s is on no remote branch. On a "
+        # On a GitLab branch specifically. Any remote used to do, and a
+        # `github` remote now exists: a commit only GitHub has would pass,
+        # the registry uploads would go public, and only then would the
+        # release request fail on a ref GitLab does not have.
+        if not on_remote_branch(on_remote.stdout, forge.GITLAB_REMOTE):
+            sys.exit("refusing to publish %s: %s is on no %s branch. On a "
                      "GPL project a published binary whose source is not "
                      "public is a compliance problem, not untidiness."
-                     % (tag, head_sha[:12]))
+                     % (tag, head_sha[:12], forge.GITLAB_REMOTE))
 
     assets = None
     forges = []
@@ -585,8 +596,8 @@ def main():
                 on_github = subprocess.run(
                     ["git", "branch", "--remotes", "--contains", head_sha],
                     cwd=ROOT, capture_output=True, text=True).stdout
-                if fetched.returncode != 0 or (
-                        "%s/" % forge.GITHUB_REMOTE) not in on_github:
+                if fetched.returncode != 0 or not on_remote_branch(
+                        on_github, forge.GITHUB_REMOTE):
                     sys.exit("refusing --github: %s is not on any %s branch. "
                              "Push it there first (tools/mirror_github.py "
                              "does), or ship without --github."
@@ -659,6 +670,20 @@ def main():
                 else:
                     f.create_release(tag, head_sha, title, notes_file, paths,
                                      latest=True)
+            except forge.ReleaseUnverified as exc:
+                # The release exists. Saying "nothing was published" here
+                # would send someone to re-run, which then refuses because
+                # the tag is released.
+                done = forges[:forges.index(f) + 1]
+                sys.exit("%s release %s was CREATED but could not be "
+                         "verified: %s\nCheck it on %s. If it is right, "
+                         "finish with: python tools/publish_flasher.py %s "
+                         "--push%s. If it is wrong, delete that release and "
+                         "re-run. Published so far: %s."
+                         % (f.name, tag, exc, f.name, " ".join(boards),
+                            "" if f is forges[-1] else
+                            ", then tools/mirror_github.py",
+                            ", ".join(d.name for d in done)))
             except forge.ForgeError as exc:
                 done = forges[:forges.index(f)]
                 sys.exit("%s release failed: %s%s" % (
