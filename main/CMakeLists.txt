@@ -123,6 +123,52 @@ idf_component_register(
     EMBED_FILES   ${EMBED_FILES}
 )
 
+# The OTA container pad (docs/OTA-FORMAT.md). The updater needs it to read the
+# shipping update format, but it is not kept in the source tree: it comes from
+# a local file, ota-pad.hex at the top of the tree or wherever
+# STAYOPEN_OTA_PAD_FILE points, and is turned into ota_pad.h here. Every
+# published update image carries it; `python tools/ota_pad.py setup <image>`
+# recovers it from one with no key. Only needed with the obfuscated container.
+if(CONFIG_STAYOPEN_OTA_OBFUSCATED)
+    if(DEFINED ENV{STAYOPEN_OTA_PAD_FILE} AND NOT "$ENV{STAYOPEN_OTA_PAD_FILE}" STREQUAL "")
+        set(OTA_PAD_FILE "$ENV{STAYOPEN_OTA_PAD_FILE}")
+    else()
+        get_filename_component(OTA_PAD_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../ota-pad.hex" ABSOLUTE)
+    endif()
+    set(OTA_PAD_HELP
+        "Create it once from any published update image (a release's -www-ota.bin):\n"
+        "    python tools/ota_pad.py setup <update image>\n"
+        "or set STAYOPEN_OTA_PAD_FILE. See tools/ota_pad.py and docs/OTA-FORMAT.md.")
+    if(NOT EXISTS "${OTA_PAD_FILE}")
+        message(FATAL_ERROR "No OTA pad file at ${OTA_PAD_FILE}.\n" ${OTA_PAD_HELP})
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OTA_PAD_FILE}")
+
+    # Same rules as tools/ota_pad.py: hex digits, with # comments, spaces,
+    # colons and commas ignored.
+    file(READ "${OTA_PAD_FILE}" OTA_PAD_TEXT)
+    string(REGEX REPLACE "#[^\n]*" "" OTA_PAD_TEXT "${OTA_PAD_TEXT}")
+    string(REGEX REPLACE "[ \t\r\n:,]" "" OTA_PAD_TEXT "${OTA_PAD_TEXT}")
+    if(NOT OTA_PAD_TEXT MATCHES "^[0-9A-Fa-f]+$")
+        message(FATAL_ERROR "${OTA_PAD_FILE} is not hex.\n" ${OTA_PAD_HELP})
+    endif()
+    string(LENGTH "${OTA_PAD_TEXT}" OTA_PAD_DIGITS)
+    if(NOT OTA_PAD_DIGITS EQUAL 32)
+        message(FATAL_ERROR "${OTA_PAD_FILE} holds ${OTA_PAD_DIGITS} hex digits, not 32.\n" ${OTA_PAD_HELP})
+    endif()
+    string(REGEX REPLACE "([0-9A-Fa-f][0-9A-Fa-f])" "0x\\1, " OTA_PAD_BYTES "${OTA_PAD_TEXT}")
+
+    set(OTA_PAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/ota_pad")
+    file(WRITE "${OTA_PAD_DIR}/ota_pad.h.tmp"
+        "/* Generated from the local OTA pad file by main/CMakeLists.txt. Do not commit. */\n"
+        "#pragma once\n"
+        "#define OTA_PAD_BYTES { ${OTA_PAD_BYTES}}\n")
+    # Copied only when it changes, so an untouched pad does not rebuild.
+    configure_file("${OTA_PAD_DIR}/ota_pad.h.tmp" "${OTA_PAD_DIR}/ota_pad.h" COPYONLY)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${OTA_PAD_DIR}")
+    message(STATUS "OTA pad: ${OTA_PAD_FILE}")
+endif()
+
 
 set(WEB_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/http_server/axe-os")
 

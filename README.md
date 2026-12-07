@@ -259,8 +259,18 @@ Requires **ESP-IDF 5.5.1** or later.
 ```bash
 git clone https://gitlab.com/decentralized-mining/StayOpen-Miner-Firmware.git
 cd StayOpen-Miner-Firmware
+python tools/ota_pad.py setup stay-open-bc01-<version>-www-ota.bin
 python tools/build_board.py bc01
 ```
+
+The second line is needed once per clone. The miner's updaters only accept
+the vendor's obfuscated update container, and the 16-byte pad that container
+uses is not written out in this repository. It is not withheld either: every
+update image in every release carries it, and that command recovers it from
+one (download any `-www-ota.bin` from the releases page first) with no key,
+into a local, gitignored `ota-pad.hex`. The build, `make_release.py` and
+`ota_tool.py pack` all read that file. See
+[docs/OTA-FORMAT.md](docs/OTA-FORMAT.md).
 
 Build through `build_board.py` rather than calling `idf.py` directly. It applies
 that board's pin assignments from `boards/<board>.defaults` and builds into
@@ -323,8 +333,7 @@ Update over the network, for a working device. The container format is
 unchanged, so this installs the same way vendor images do:
 
 ```bash
-python tools/ota_tool.py pack build/stayopen-miner.bin -o update.bin \
-    --pad 69cc74aeaf0ce683229d422f54428a54
+python tools/ota_tool.py pack build/bc01/stayopen-miner.bin -o update.bin
 curl -X POST --data-binary @update.bin \
      -H "Authorization: Bearer $TOKEN" \
      http://<miner>/api/system/OTA
@@ -378,6 +387,7 @@ It needs the API fields this firmware added in the release notes for `vrTemp`,
 | Tool | Purpose |
 |---|---|
 | [`tools/ota_tool.py`](tools/ota_tool.py) | Inspect, unpack, and build OTA update images. |
+| [`tools/ota_pad.py`](tools/ota_pad.py) | Set up the local OTA pad file the build and the packer read. |
 | [`tools/compare_upstream.py`](tools/compare_upstream.py) | Measure how much of this tree is still ESP-Miner. |
 | [`tools/dwarf_dump.py`](tools/dwarf_dump.py) | Read the debug information left in `components/a/liba.a`. |
 | [`tools/espimg.py`](tools/espimg.py) | Map an ESP32 image and cross-reference its literal pools, to find the code that uses a given string. |

@@ -7,6 +7,10 @@ python tools/build_board.py bc01
 python tools/build_board.py bc04
 ```
 
+A fresh clone needs the OTA pad file first, once: `python tools/ota_pad.py
+setup <any release's -www-ota.bin>`. The build stops and says so if it is
+missing. See [OTA-FORMAT.md](OTA-FORMAT.md).
+
 Output lands in `build/bc01/` and `build/bc04/`, so the two images can never
 overwrite each other and neither can be flashed by accident from a stale
 directory.

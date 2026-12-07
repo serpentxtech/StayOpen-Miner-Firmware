@@ -91,15 +91,26 @@ device's flash.
 
 ### Recovered pad
 
-The BC01 2.0.3 image is obfuscated with:
+The pad was recovered from the stock BC01 2.0.3 image. Applying it to
+`bc01-miner-2.0.3-20260625-update.bin` yields a payload whose SHA-256
+matches the digest embedded in that file's own header exactly, which
+confirms the format above end to end.
+
+The bytes are not written out in this repository. Any update image
+carries them, stock or Stay Open, and recovering them takes one command
+and no key:
 
 ```
-69 cc 74 ae af 0c e6 83 22 9d 42 2f 54 42 8a 54
+python tools/ota_tool.py recover <update image>
+python tools/ota_pad.py setup <update image>
 ```
 
-Applying it to `bc01-miner-2.0.3-20260625-update.bin` yields a payload
-whose SHA-256 matches the digest embedded in that file's own header
-exactly, which confirms the format above end to end.
+The first prints the pad and states anything it could not prove. The
+second writes it to `ota-pad.hex` at the top of the tree, which is
+gitignored; `STAYOPEN_OTA_PAD_FILE` points elsewhere instead. The
+firmware build turns that file into `ota_pad.h` for the updater, and
+`make_release.py` and `ota_tool.py pack` use it to build update images.
+A `-www-ota.bin` from any release settles all sixteen bytes on its own.
 
 ---
 

@@ -98,6 +98,29 @@ for path in $staged; do
     fi
 done
 
+# The OTA container pad is kept out of the tree (tools/ota_pad.py). Compare
+# against the local pad file rather than writing the pad here, which would
+# publish it in the hook. Each added line is lowercased and stripped of 0x
+# prefixes and everything that is not a hex digit, so the bare, spaced and C
+# array spellings all reduce to the same digits. Either half of the pad
+# counts, because a C array splits it across two lines.
+pad_file=${STAYOPEN_OTA_PAD_FILE:-ota-pad.hex}
+if [ -f "$pad_file" ]; then
+    pad=$(sed 's/#.*//' "$pad_file" | tr -d ' \t\r\n:,' | tr 'A-F' 'a-f')
+    if [ ${#pad} -eq 32 ]; then
+        half1=$(printf %s "$pad" | cut -c1-16)
+        half2=$(printf %s "$pad" | cut -c17-32)
+        for path in $staged; do
+            if git diff --cached -U0 -- "$path" 2>/dev/null |
+               grep '^+' | grep -v '^+++' |
+               tr 'A-F' 'a-f' | sed 's/0x//g; s/[^0-9a-f]//g' |
+               grep -qE "$half1|$half2"; then
+                note "$path -- contains the OTA pad; it lives in $pad_file, not the tree"
+            fi
+        done
+    fi
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo >&2
     echo "  Nothing was committed. If a value here has already reached a" >&2

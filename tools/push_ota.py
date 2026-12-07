@@ -13,7 +13,7 @@ image: the miner reads a type byte and an obfuscated header first and rejects
 anything else. See docs/OTA-FORMAT.md, and ota_tool.py pack.
 
     python tools/ota_tool.py pack build/bc04/stayopen-miner.bin \\
-        -o /tmp/update.bin --pad <hex>
+        -o /tmp/update.bin
     python tools/push_ota.py <host> ../secrets/bc04-api-password.txt \\
         /tmp/update.bin
 
@@ -21,7 +21,7 @@ The web UI lives in its own partition behind its own endpoint, so a 0x55
 container needs the `www` argument:
 
     python tools/ota_tool.py pack build/bc04/www.bin -o /tmp/www.bin \\
-        --type www --pad <hex>
+        --type www
     python tools/push_ota.py <host> <password-file> /tmp/www.bin www
 
 The password is read from a file rather than taken on the command line, so it

@@ -39,6 +39,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ota_pad  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 
@@ -312,6 +315,12 @@ def main():
     build = os.path.join(ROOT, "build", board)
 
     check_board(build, board)
+    # The update images need the OTA pad from the local pad file. Check it
+    # before anything is written, not after half a release is in dist/.
+    try:
+        ota_pad.load_pad()
+    except ota_pad.PadError as exc:
+        sys.exit("cannot pack update images: %s" % exc)
     ver = version(build)
     os.makedirs(DIST, exist_ok=True)
     print("building release artifacts for %s %s from %s" % (board, ver, build))
@@ -376,11 +385,12 @@ def main():
     # Image the miner's own updater accepts. The container is obfuscated with
     # a repeating 16-byte XOR pad; this is the vendor's, recovered from a
     # shipped image without the key (docs/OTA-FORMAT.md). It is not a secret
-    # and protects nothing -- it is here because the firmware's updater expects
-    # the format, so an update built any other way is rejected.
+    # and protects nothing -- it is used because the firmware's updater expects
+    # the format, so an update built any other way is rejected. It is read
+    # from the local pad file (tools/ota_pad.py), not written here.
     sh([sys.executable, os.path.join(ROOT, "tools", "ota_tool.py"), "pack",
         os.path.join(build, "stayopen-miner.bin"),
-        "--pad", "69cc74aeaf0ce683229d422f54428a54",
+        "--pad-file", ota_pad.pad_path(),
         "-o", os.path.join(DIST, base + "-ota.bin")])
 
     # The web UI has its own updater, and it will not take the raw partition
@@ -390,7 +400,7 @@ def main():
     sh([sys.executable, os.path.join(ROOT, "tools", "ota_tool.py"), "pack",
         os.path.join(build, "www.bin"),
         "--type", "www",
-        "--pad", "69cc74aeaf0ce683229d422f54428a54",
+        "--pad-file", ota_pad.pad_path(),
         "-o", os.path.join(DIST, base + "-www-ota.bin")])
 
     # The parts an update needs, which is every region except the settings.

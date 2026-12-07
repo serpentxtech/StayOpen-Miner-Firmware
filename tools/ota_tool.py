@@ -13,9 +13,13 @@ will not pass judgement on an image it could not decode.
 
     python tools/ota_tool.py inspect  update.bin
     python tools/ota_tool.py unpack   update.bin -o app.bin
-    python tools/ota_tool.py pack     app.bin    -o update.bin --pad <hex>
+    python tools/ota_tool.py pack     app.bin    -o update.bin
     python tools/ota_tool.py recover  update.bin
     python tools/ota_tool.py selftest dist/*-ota.bin
+
+`pack` takes the pad from the local pad file (tools/ota_pad.py) unless --pad,
+--pad-file or --key says otherwise. The other commands recover it from the
+image itself unless told.
 """
 
 import argparse
@@ -316,6 +320,14 @@ def describe_signature(image):
 
 def resolve_pad(args, blob):
     """Settle on a pad, and describe how sure we are of it."""
+    if args.pad_file:
+        import ota_pad
+        try:
+            with open(args.pad_file, encoding="utf-8") as handle:
+                return (ota_pad.parse(handle.read()), f"read from {args.pad_file}",
+                        [], set(range(PAD_SIZE)))
+        except (OSError, ota_pad.PadError) as exc:
+            sys.exit(f"--pad-file {args.pad_file}: {exc}")
     if args.pad:
         pad = bytes.fromhex(args.pad.replace(" ", ""))
         if len(pad) != PAD_SIZE:
@@ -456,8 +468,16 @@ def cmd_unpack(args):
 
 def cmd_pack(args):
     payload = open(args.image, "rb").read()
-    if not args.pad and not args.key:
-        sys.exit("pack requires --pad or --key; there is nothing to recover a pad from")
+    if not args.pad and not args.key and not args.pad_file:
+        # Nothing to recover a pad from in a raw image, so use the local
+        # pad file every other tool reads.
+        import ota_pad
+        args.pad_file = ota_pad.pad_path()
+        if not os.path.isfile(args.pad_file):
+            try:
+                ota_pad.load_pad()
+            except ota_pad.PadError as exc:
+                sys.exit("pack needs the OTA pad: " + str(exc))
     pad, _, _, _ = resolve_pad(args, payload)
 
     reserved = bytes.fromhex(args.reserved.replace(" ", ""))
@@ -588,6 +608,8 @@ def main():
     def add_pad_options(p):
         p.add_argument("--pad", help=f"{PAD_SIZE}-byte pad as hex")
         p.add_argument("--key", help="file holding the 32-byte key to derive the pad from")
+        p.add_argument("--pad-file", help="file holding the pad as hex (pack "
+                       "defaults to the local pad file, see tools/ota_pad.py)")
 
     p = sub.add_parser("inspect", help="show header fields and verify integrity")
     p.add_argument("image")

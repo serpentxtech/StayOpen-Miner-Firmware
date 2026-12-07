@@ -565,6 +565,7 @@ static esp_err_t is_network_allowed(httpd_req_t * req)
     return ESP_FAIL;
 }
 
+#ifdef CONFIG_STAYOPEN_OTA_OBFUSCATED
 /*
  * OTA update images are obfuscated with a repeating 16-byte pad.
  *
@@ -583,16 +584,20 @@ static esp_err_t is_network_allowed(httpd_req_t * req)
  * payload, which esp_ota_set_boot_partition() verifies. Access control
  * comes from require_authenticated(). See docs/OTA-FORMAT.md.
  *
- * The pad is now a build-time constant rather than a derived value. The
- * key file it used to be computed from was never part of the source
- * release, so the tree could not be built without it.
+ * The pad is a build-time constant rather than a derived value. The key
+ * file it used to be computed from was never part of the source release,
+ * so the tree could not be built without it.
+ *
+ * It is not written out in the source either. main/CMakeLists.txt generates
+ * ota_pad.h from a local pad file, and tools/ota_pad.py recovers that file,
+ * with no key, from any update image this project publishes. So the source
+ * plus any one released update image is everything a build needs.
  */
+#include "ota_pad.h"
+
 #define OTA_PAD_LEN 16
 
-static const uint8_t ota_obfuscation_pad[OTA_PAD_LEN] = {
-    0x69, 0xcc, 0x74, 0xae, 0xaf, 0x0c, 0xe6, 0x83,
-    0x22, 0x9d, 0x42, 0x2f, 0x54, 0x42, 0x8a, 0x54,
-};
+static const uint8_t ota_obfuscation_pad[OTA_PAD_LEN] = OTA_PAD_BYTES;
 
 /* Deobfuscate `input_len` bytes, continuing the pad from `stream_offset`
  * bytes into the update file. In-place use (input == output) is safe. */
@@ -603,6 +608,7 @@ static void ota_deobfuscate(const unsigned char *input, size_t input_len,
         output[i] = input[i] ^ ota_obfuscation_pad[(stream_offset + i) % OTA_PAD_LEN];
     }
 }
+#endif /* CONFIG_STAYOPEN_OTA_OBFUSCATED */
 
 static void readWWWVersion(void) {
     FILE* f = fopen("/www/version.txt", "r");

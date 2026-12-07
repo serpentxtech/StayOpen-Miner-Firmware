@@ -28,6 +28,10 @@ config*.cvs
 # Signing keys. Losing these means never updating a Secure Boot device again.
 secure/
 
+# The OTA container pad. Not a secret, but kept out of the published tree;
+# tools/ota_pad.py recovers it from any released update image.
+ota-pad.hex
+
 # Editor / OS
 .vscode/
 .idea/
