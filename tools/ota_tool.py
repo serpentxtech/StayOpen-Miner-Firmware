@@ -480,6 +480,18 @@ def cmd_pack(args):
                 sys.exit("pack needs the OTA pad: " + str(exc))
     pad, _, _, _ = resolve_pad(args, payload)
 
+    # The pad file is checked against the pinned digest when it is read; a
+    # pad typed with --pad or derived with --key was not, so a mistyped byte
+    # packed an image every Stay Open miner refuses, with nothing said here.
+    # Packing for another project's updater is a real use, so it is allowed,
+    # but only when asked for.
+    import ota_pad
+    if (hashlib.sha256(pad.hex().encode()).hexdigest() != ota_pad.PAD_SHA256
+            and not args.other_pad):
+        sys.exit("pack: this pad is not the Stay Open pad (its digest does "
+                 "not match tools/ota_pad.py), so a Stay Open miner would "
+                 "refuse the image. Pass --other-pad if that is intended.")
+
     reserved = bytes.fromhex(args.reserved.replace(" ", ""))
     if len(reserved) != 2:
         sys.exit("--reserved must be exactly 2 bytes")
@@ -633,6 +645,9 @@ def main():
     p.add_argument("--reserved", default="0000",
                    help="2 bytes for header[46:48], which the firmware never reads "
                         "(default 0000; stock 2.0.3 carries 8bbb)")
+    p.add_argument("--other-pad", action="store_true",
+                   help="pack with a pad that is not the Stay Open one, for "
+                        "another project's updater")
     add_pad_options(p)
     p.set_defaults(func=cmd_pack)
 

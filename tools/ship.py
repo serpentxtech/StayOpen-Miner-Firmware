@@ -422,6 +422,17 @@ def main():
 
     tag = "v" + version
 
+    # Only a plain version is released. The miner's update check takes a
+    # release whose tag is a plain version as stable and skips the rest, and
+    # interfaces before 1.6.10 skipped only -rc/-alpha/-beta/-pre: a -test
+    # build released here would have been offered to every one of them as
+    # the newest firmware. Test builds go to the boards by hand.
+    if release and not re.fullmatch(r"\d+(\.\d+)+", version):
+        sys.exit("refusing to release %s: only a plain version (2.0.38) is "
+                 "published. Miners on web 1.6.9 and earlier would offer a "
+                 "suffixed tag as an update. Flash test builds directly."
+                 % version)
+
     # Written notes are the default when they exist.
     #
     # They were opt-in through --notes-file, and the fallback is one sentence
@@ -671,16 +682,19 @@ def main():
                     f.create_release(tag, head_sha, title, notes_file, paths,
                                      latest=True)
             except forge.ReleaseUnverified as exc:
-                # The release exists. Saying "nothing was published" here
-                # would send someone to re-run, which then refuses because
-                # the tag is released.
+                # The release exists, or may. Saying "nothing was published"
+                # here would send someone to re-run, which then refuses
+                # because the tag is released.
                 done = forges[:forges.index(f) + 1]
-                sys.exit("%s release %s was CREATED but could not be "
-                         "verified: %s\nCheck it on %s. If it is right, "
-                         "finish with: python tools/publish_flasher.py %s "
-                         "--push%s. If it is wrong, delete that release and "
-                         "re-run. Published so far: %s."
-                         % (f.name, tag, exc, f.name, " ".join(boards),
+                sys.exit("%s release %s %s: %s\nCheck it on %s. If it is "
+                         "there and right, finish with: python "
+                         "tools/publish_flasher.py %s --push%s. If it is "
+                         "wrong, delete that release and re-run; if it is "
+                         "absent, re-run. Published so far: %s."
+                         % (f.name, tag,
+                            "was CREATED but could not be verified"
+                            if exc.created else "MAY have been created",
+                            exc, f.name, " ".join(boards),
                             "" if f is forges[-1] else
                             ", then tools/mirror_github.py",
                             ", ".join(d.name for d in done)))
@@ -689,8 +703,11 @@ def main():
                 sys.exit("%s release failed: %s%s" % (
                     f.name, exc,
                     "\nAlready published on %s; the flasher was NOT pushed. "
-                    "Fix the cause and finish with tools/mirror_github.py."
-                    % ", ".join(d.name for d in done) if done else
+                    "Push it now, since that release is live: python "
+                    "tools/publish_flasher.py %s --push. Then fix the cause "
+                    "and finish with tools/mirror_github.py."
+                    % (", ".join(d.name for d in done), " ".join(boards))
+                    if done else
                     "\nNothing was published. Files already uploaded to the "
                     "package registry are reused on the next run when they "
                     "match."))

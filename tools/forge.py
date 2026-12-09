@@ -65,10 +65,58 @@ class ForgeError(Exception):
 
 
 class ReleaseUnverified(ForgeError):
-    """The release was created, then could not be confirmed.
+    """The release was created, or may have been, and could not be confirmed.
 
     Distinct from ForgeError because the caller must not report it as
-    "nothing was published": the release is live."""
+    "nothing was published". created is True when the release is known to
+    exist, None when the create request failed and the read-back could not
+    say either way."""
+
+    def __init__(self, msg, created=True):
+        super().__init__(msg)
+        self.created = created
+
+
+def after_failed_create(forge, tag, exc):
+    """Raise the right error for a create request that reported failure.
+
+    A failed request is not proof that nothing was created: the server can
+    commit the release and the connection drop before the answer arrives.
+    Reporting that as "nothing was published" sent the re-run into "already
+    released" with no explanation. So read the release list back before
+    deciding which it was."""
+    try:
+        present = tag in forge.released_tags()
+    except ForgeError as again:
+        raise ReleaseUnverified(
+            "the create request failed (%s) and the release list could not "
+            "be read back (%s), so whether %s exists is unknown"
+            % (exc, again, tag), created=None)
+    if present:
+        raise ReleaseUnverified(
+            "the create request reported failure (%s), but %s exists"
+            % (exc, tag))
+    raise exc
+
+
+def check_remote_url(remote, path, cwd=ROOT):
+    """Refuse when a remote is not the repository it is assumed to be.
+
+    The remotes are trusted by name: origin is taken to be GitLab and github
+    to be GitHub, and the source-is-public and tag checks ask them. In a clone
+    where origin points somewhere else, those checks would pass against the
+    wrong host."""
+    out = subprocess.run(["git", "remote", "get-url", remote], cwd=cwd,
+                         capture_output=True, text=True)
+    url = out.stdout.strip()
+    if out.returncode != 0 or not url:
+        raise ForgeError("this clone has no %r remote" % remote)
+    norm = url.lower().rstrip("/")
+    if norm.endswith(".git"):
+        norm = norm[:-4]
+    if not norm.endswith(path.lower()):
+        raise ForgeError("remote %r is %s, expected a URL ending in %s"
+                         % (remote, url, path))
 
 
 def sha256_file(path):
@@ -167,7 +215,9 @@ class GitLab:
             page += 1
 
     def check_available(self):
-        """Reachable, logged in, and the id still names the expected path."""
+        """Reachable, logged in, the id still names the expected path, and
+        the remote of that name points at it."""
+        check_remote_url(self.remote, self.path)
         proj = self.api("projects/%d" % self.id)
         if proj.get("path_with_namespace") != self.path:
             raise ForgeError(
@@ -256,7 +306,11 @@ class GitLab:
         }
         if released_at:
             body["released_at"] = released_at
-        self.api("projects/%d/releases" % self.id, method="POST", body=body)
+        try:
+            self.api("projects/%d/releases" % self.id, method="POST",
+                     body=body)
+        except ForgeError as exc:
+            after_failed_create(self, tag, exc)
         try:
             self.verify_release(tag, sha, [os.path.basename(p) for p in paths])
         except ForgeError as exc:
@@ -299,6 +353,7 @@ class GitHub:
         return out
 
     def check_available(self):
+        check_remote_url(self.remote, self.repo)
         out = self.gh("api", "repos/%s" % self.repo, check=False)
         if out.returncode != 0:
             raise ForgeError(
@@ -321,7 +376,10 @@ class GitHub:
                 "--target", sha, "--title", title, "--notes-file", notes_file]
         if latest is not None:
             args.append("--latest=%s" % ("true" if latest else "false"))
-        self.gh(*(args + list(paths)))
+        try:
+            self.gh(*(args + list(paths)))
+        except ForgeError as exc:
+            after_failed_create(self, tag, exc)
         try:
             self.verify_release(tag, [os.path.basename(p) for p in paths])
         except ForgeError as exc:

@@ -26,7 +26,10 @@ import { default as langZh } from '@/i18n/zh.ts'
 // the update check, its two messages and UPDATE_REPO changed under 1.6.8,
 // and both boards were flashed with it before the guard in
 // test_web_version_guard.py pointed it out.
-const WEB_VERSION = '1.6.9 20261206';
+//
+// 1.6.10: the update check accepts only plain version tags as stable, and
+// says so when GitLab lists no stable release instead of "up to date".
+const WEB_VERSION = '1.6.10 20261208';
 
 // [新增] 机型配置接口
 export interface ModelConfig {

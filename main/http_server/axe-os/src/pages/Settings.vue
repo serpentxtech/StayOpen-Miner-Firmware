@@ -371,17 +371,29 @@ const pickUpdateAsset = (assets: any[] | undefined, kind: 'app' | 'www') => {
  * has no /releases/latest that returns JSON, but it lists releases newest
  * first by release date, so the first stable one is the latest. It has no
  * prerelease flag either -- upcoming_release means "dated in the future",
- * which is a different thing -- so a tag ending -rc/-alpha/-beta/-pre counts
- * as a prerelease, as it would have been marked on GitHub. Asset links carry
- * no size; nothing here read one.
+ * which is a different thing.
+ *
+ * So a release is stable only when its tag is a plain version: v2.0.37, not
+ * v2.0.38-test. This used to skip -rc/-alpha/-beta/-pre and accept anything
+ * else, and test builds here are cut as -test; one published by mistake would
+ * have been offered to every miner, because isVersionNewer drops the suffix
+ * and sees 2.0.38. Accepting only what is known to be stable fails safe for a
+ * suffix nobody has thought of yet. ship.py refuses to publish a suffixed
+ * version for the same reason.
+ *
+ * No stable release in the list is not "up to date": noRelease says GitLab
+ * answered with nothing to compare against. Asset links carry no size;
+ * nothing here read one.
  */
+const STABLE_TAG_RE = /^v?\d+(\.\d+)+$/;
+
 const fetchLatestRelease = async (ts: number) => {
   const res = await axios.get(
     `https://gitlab.com/api/v4/projects/${encodeURIComponent(UPDATE_REPO)}/releases?per_page=20&t=${ts}`);
   const rel = (Array.isArray(res.data) ? res.data : []).find((r: any) =>
-    r && !r.upcoming_release && !/-(rc|alpha|beta|pre)/i.test(r.tag_name || ''));
+    r && !r.upcoming_release && STABLE_TAG_RE.test(r.tag_name || ''));
   if (!rel) {
-    return { data: null };
+    return { data: null, noRelease: true };
   }
   return {
     data: {
@@ -439,6 +451,16 @@ const checkGithubUpdates = async () => {
         (webRes as PromiseRejectedResult).reason,
         (fwRes as PromiseRejectedResult).reason);
       checkOtaStatus.value = sel('remote_ota_unreachable');
+      return;
+    }
+
+    /*
+     * Reached, but nothing to compare against: an empty or malformed list,
+     * or no stable release among the newest twenty. Saying "up to date" here
+     * would be the same false reassurance as above, by another route.
+     */
+    if ([webRes, fwRes].every((r) => r.status === 'fulfilled' && r.value.noRelease)) {
+      checkOtaStatus.value = sel('remote_ota_no_release');
       return;
     }
 

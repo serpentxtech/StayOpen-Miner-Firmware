@@ -366,7 +366,10 @@ release on GitLab, all at the version the build produced. Release files go to
 the project's package registry and the release links to them; each file's
 sha256 is checked after upload. Add `--github` to publish the same release to
 the GitHub mirror as well. Both places are checked before either is written
-to, so a GitHub refusal publishes nothing.
+to, so a GitHub refusal that shows up then -- unreachable, a tag already
+there -- publishes nothing. One that only shows up at creation, such as a
+token that can read but not write, comes after GitLab is live; `ship.py`
+then says so and gives the commands that finish the job.
 
 The GitHub account was suspended on 2026-12-06. Until it is back, ship without
 `--github`. Once it is, bring the mirror up to date in one step:
