@@ -422,16 +422,18 @@ def main():
 
     tag = "v" + version
 
-    # Only a plain version is released. The miner's update check takes a
+    # Only a plain version is published. The miner's update check takes a
     # release whose tag is a plain version as stable and skips the rest, and
     # interfaces before 1.6.10 skipped only -rc/-alpha/-beta/-pre: a -test
     # build released here would have been offered to every one of them as
-    # the newest firmware. Test builds go to the boards by hand.
-    if release and not re.fullmatch(r"\d+(\.\d+)+", version):
-        sys.exit("refusing to release %s: only a plain version (2.0.38) is "
-                 "published. Miners on web 1.6.9 and earlier would offer a "
-                 "suffixed tag as an update. Flash test builds directly."
-                 % version)
+    # the newest firmware. The flasher is public too, and anyone using it
+    # takes whatever it serves, so --push alone is held to the same rule.
+    # Test builds go to the boards by hand.
+    if (release or push) and not re.fullmatch(r"\d+(\.\d+)+", version):
+        sys.exit("refusing to publish %s: only a plain version (2.0.38) goes "
+                 "to the releases page or the web flasher. Miners on web "
+                 "1.6.9 and earlier would offer a suffixed tag as an update. "
+                 "Flash test builds directly." % version)
 
     # Written notes are the default when they exist.
     #
@@ -685,7 +687,8 @@ def main():
                 # The release exists, or may. Saying "nothing was published"
                 # here would send someone to re-run, which then refuses
                 # because the tag is released.
-                done = forges[:forges.index(f) + 1]
+                # A forge whose state is unknown is not "published".
+                done = forges[:forges.index(f) + (1 if exc.created else 0)]
                 sys.exit("%s release %s %s: %s\nCheck it on %s. If it is "
                          "there and right, finish with: python "
                          "tools/publish_flasher.py %s --push%s. If it is "
@@ -697,7 +700,8 @@ def main():
                             exc, f.name, " ".join(boards),
                             "" if f is forges[-1] else
                             ", then tools/mirror_github.py",
-                            ", ".join(d.name for d in done)))
+                            ", ".join(d.name for d in done) or "nothing "
+                            "confirmed"))
             except forge.ForgeError as exc:
                 done = forges[:forges.index(f)]
                 sys.exit("%s release failed: %s%s" % (

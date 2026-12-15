@@ -121,13 +121,21 @@ EOF
 #
 # Stripping non-hex characters keeps the hex letters of any trailing comment
 # ("/* default */" leaves "defa"), which broke the joined match on a wrapped
-# array with comments. So the 0x tokens alone are also joined and compared:
-# that spelling cannot carry stray letters. A one-digit token (0x5) is padded
-# to two.
+# array with comments. So two more joins are compared. The 0x tokens alone,
+# any width (0x5, 0xa1, 0xa1b2c3d4), an odd-length one padded with a leading
+# 0: that spelling cannot carry stray letters. And the added lines with
+# /* */, // and # comments removed first, for bare hex wrapped across lines
+# with comments after it.
 #
-# Not caught: a decimal spelling, and the raw bytes inside a binary file,
-# whose diff is "Binary files differ" with no added lines to read. With no
-# local pad file there is nothing to compare against and the check is skipped.
+# Added lines are taken from after the first @@ hunk header, not by dropping
+# lines that start "+++": an added line whose own text starts "++" shows as
+# "+++..." in the diff and was being dropped with the file header.
+#
+# Not caught: a decimal spelling; a comment style other than those three in
+# the middle of a wrapped spelling; and the raw bytes inside a binary file,
+# whose diff is "Binary files differ" with no added lines to read (UTF-16
+# text counts as binary to git). With no local pad file there is nothing to
+# compare against and the check is skipped.
 pad_file=${STAYOPEN_OTA_PAD_FILE:-ota-pad.hex}
 if [ -f "$pad_file" ]; then
     pad=$(sed 's/#.*//' "$pad_file" | tr -d ' \t\r\n:,' | tr 'A-F' 'a-f')
@@ -137,21 +145,31 @@ if [ -f "$pad_file" ]; then
         while IFS= read -r path; do
             [ -n "$path" ] || continue
             added=$(git diff --cached -U0 -- "$path" 2>/dev/null |
-                    grep '^+' | grep -v '^+++')
+                    awk '/^@@/ { hunk = 1; next } hunk && /^\+/')
             digits=$(printf '%s\n' "$added" |
                      sed 's/0[xX]//g' | tr 'A-F' 'a-f' | sed 's/[^0-9a-f]//g')
+            bare=$(printf '%s\n' "$added" |
+                   sed 's|/\*[^*]*\*/||g; s|//.*$||; s|#.*$||' |
+                   sed 's/0[xX]//g' | tr 'A-F' 'a-f' | sed 's/[^0-9a-f]//g' |
+                   tr -d '\n')
             tokens=$(printf '%s\n' "$added" |
-                     grep -oE '0[xX][0-9a-fA-F]{1,2}' |
-                     sed 's/^0[xX]\(.\)$/0\1/; s/^0[xX]//' |
-                     tr 'A-F' 'a-f' | tr -d '\n')
+                     grep -oE '0[xX][0-9a-fA-F]+' |
+                     sed 's/^0[xX]//' | tr 'A-F' 'a-f' |
+                     awk '{ if (length($0) % 2) printf "0"; printf "%s", $0 }')
             if printf '%s\n' "$digits" | grep -qE "$half1|$half2" ||
                printf '%s' "$digits" | tr -d '\n' | grep -q "$pad" ||
+               printf '%s' "$bare" | grep -q "$pad" ||
                printf '%s' "$tokens" | grep -q "$pad"; then
                 note "$path -- contains the OTA pad; it lives in $pad_file, not the tree"
             fi
         done <<EOF
 $staged
 EOF
+    else
+        # Not 32 hex digits after the same normalisation ota_pad.py applies,
+        # which the build would refuse too. Say so rather than skip silently.
+        echo "pre-commit: warning: $pad_file is not 32 hex digits; the OTA pad" >&2
+        echo "  check was skipped. python tools/ota_pad.py says what is wrong." >&2
     fi
 fi
 

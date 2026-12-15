@@ -324,8 +324,12 @@ def resolve_pad(args, blob):
         import ota_pad
         try:
             with open(args.pad_file, encoding="utf-8") as handle:
-                return (ota_pad.parse(handle.read()), f"read from {args.pad_file}",
-                        [], set(range(PAD_SIZE)))
+                text = handle.read()
+            # --other-pad (pack only) is a deliberate different pad, so the
+            # Stay Open digest is not asked of it here; pack says so itself.
+            pinned = not getattr(args, "other_pad", False)
+            return (ota_pad.parse(text, check_digest=pinned),
+                    f"read from {args.pad_file}", [], set(range(PAD_SIZE)))
         except (OSError, ota_pad.PadError) as exc:
             sys.exit(f"--pad-file {args.pad_file}: {exc}")
     if args.pad:

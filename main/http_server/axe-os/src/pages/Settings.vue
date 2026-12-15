@@ -465,6 +465,8 @@ const checkGithubUpdates = async () => {
     }
 
     let foundUpdate = false;
+    /* A stable release that carries no update file for this board. */
+    let noFileForModel = false;
 
     if (webRes.status === 'fulfilled' && webRes.value.data) {
       /*
@@ -578,6 +580,7 @@ const checkGithubUpdates = async () => {
       const forThisModel = fwAssets.filter((a: any) =>
         a?.name?.toLowerCase().includes(assetModel));
       const binAsset = pickUpdateAsset(forThisModel, 'app');
+      noFileForModel = !binAsset;
 
       if (binAsset) {
         // extract string preceding .bin, split by _
@@ -605,6 +608,10 @@ const checkGithubUpdates = async () => {
        * this is unlikely rather than impossible -- and reporting it as a
        * clean bill of health would be the same mistake as above, smaller. */
       checkOtaStatus.value = sel('remote_ota_partial');
+    } else if (noFileForModel) {
+      /* "Up to date" would be a guess: the newest release has no firmware
+       * for this board, so there was nothing to compare against. */
+      checkOtaStatus.value = sel('remote_ota_no_model');
     } else {
       checkOtaStatus.value = sel('remote_ota_latest');
     }

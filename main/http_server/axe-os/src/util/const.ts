@@ -28,8 +28,10 @@ import { default as langZh } from '@/i18n/zh.ts'
 // test_web_version_guard.py pointed it out.
 //
 // 1.6.10: the update check accepts only plain version tags as stable, and
-// says so when GitLab lists no stable release instead of "up to date".
-const WEB_VERSION = '1.6.10 20261208';
+// says so when GitLab lists no stable release instead of "up to date". Not
+// yet released, so the version stays; it also says so when the newest
+// release has no firmware for this board.
+const WEB_VERSION = '1.6.10 20261214';
 
 // [新增] 机型配置接口
 export interface ModelConfig {

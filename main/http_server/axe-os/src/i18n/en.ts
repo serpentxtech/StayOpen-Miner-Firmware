@@ -309,6 +309,7 @@ const lang = {
         remote_ota_latest: "Your firmware is up to date.",
         remote_ota_unreachable: "Could not reach GitLab, so whether an update exists is unknown. This is not a confirmation that your firmware is current -- check the network and try again.",
         remote_ota_no_release: "GitLab answered but listed no stable release, so whether an update exists is unknown. This is not a confirmation that your firmware is current -- try again later.",
+        remote_ota_no_model: "The newest release on GitLab has no firmware for this board, so whether an update exists is unknown. This is not a confirmation that your firmware is current.",
         remote_ota_partial: "Part of this check could not reach GitLab, so nothing found here covers only the half that answered. Try again.",
         remote_ota_new_web: "New Web Version Available",
         remote_ota_new_fw: "New Firmware Version Available",

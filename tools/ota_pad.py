@@ -56,8 +56,11 @@ def pad_path():
     return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
-def parse(text):
-    """Hex digits only; spaces, colons, newlines and # comments are ignored."""
+def parse(text, check_digest=True):
+    """Hex digits only; spaces, colons, newlines and # comments are ignored.
+
+    check_digest=False is for ota_tool.py pack --other-pad, which packs for
+    another project's updater on purpose; everything else keeps the pin."""
     digits = []
     for line in text.splitlines():
         line = line.split("#", 1)[0]
@@ -69,7 +72,7 @@ def parse(text):
         raise PadError("not hex")
     if len(pad) != PAD_SIZE:
         raise PadError("holds %d bytes, not %d" % (len(pad), PAD_SIZE))
-    if hashlib.sha256(pad.hex().encode()).hexdigest() != PAD_SHA256:
+    if check_digest and hashlib.sha256(pad.hex().encode()).hexdigest() != PAD_SHA256:
         raise PadError("holds 16 bytes, but not the pad the miners use "
                        "(its SHA-256 does not match PAD_SHA256)")
     return pad

@@ -78,45 +78,85 @@ class ReleaseUnverified(ForgeError):
 
 
 def after_failed_create(forge, tag, exc):
-    """Raise the right error for a create request that reported failure.
+    """Decide what a create request that reported failure actually did.
 
     A failed request is not proof that nothing was created: the server can
     commit the release and the connection drop before the answer arrives.
     Reporting that as "nothing was published" sent the re-run into "already
-    released" with no explanation. So read the release list back before
-    deciding which it was."""
+    released" with no explanation. So read the release list back first.
+
+    Returns normally when the release exists and is published: the caller
+    then verifies it like any other, and the run can finish. A GitHub draft
+    is not a release -- `gh release create` drafts, uploads, then publishes,
+    and a failed upload can leave the draft -- so that is its own error.
+    Raises ReleaseUnverified(created=None) when the list cannot be read, and
+    re-raises the original error when the release is definitely absent."""
     try:
-        present = tag in forge.released_tags()
-    except ForgeError as again:
+        existing = forge.released_tags()
+        present = tag in existing
+        draft = bool(isinstance(existing, dict) and existing.get(tag))
+    except (ForgeError, ValueError, KeyError, TypeError) as again:
+        # ValueError: a reply that is not JSON; KeyError/TypeError: one that
+        # is JSON of the wrong shape. Any of them leaves the answer unknown.
         raise ReleaseUnverified(
             "the create request failed (%s) and the release list could not "
             "be read back (%s), so whether %s exists is unknown"
             % (exc, again, tag), created=None)
+    if draft:
+        raise ForgeError(
+            "the create request failed (%s) and left %s as a DRAFT on %s. "
+            "Nothing was published there; delete the draft before re-running."
+            % (exc, tag, forge.name))
     if present:
-        raise ReleaseUnverified(
-            "the create request reported failure (%s), but %s exists"
-            % (exc, tag))
+        print("  %s: the create request reported failure (%s), but %s exists; "
+              "verifying it" % (forge.name, exc, tag))
+        return
     raise exc
 
 
-def check_remote_url(remote, path, cwd=ROOT):
+def split_remote_url(url):
+    """(host, path) of a git remote URL, lowercased, or (None, None).
+
+    Handles scheme://[user@]host[:port]/path and the scp-like
+    [user@]host:path. The path loses a trailing slash and .git."""
+    url = url.strip()
+    if "://" in url:
+        parsed = urllib.parse.urlsplit(url)
+        host, path = parsed.hostname, parsed.path
+    elif ":" in url and "/" not in url.split(":", 1)[0]:
+        host, path = url.split(":", 1)
+        host = host.rsplit("@", 1)[-1]
+    else:
+        return None, None
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return (host or "").lower() or None, path.lower()
+
+
+def check_remote_url(remote, host, path, cwd=ROOT):
     """Refuse when a remote is not the repository it is assumed to be.
 
     The remotes are trusted by name: origin is taken to be GitLab and github
     to be GitHub, and the source-is-public and tag checks ask them. In a clone
     where origin points somewhere else, those checks would pass against the
-    wrong host."""
-    out = subprocess.run(["git", "remote", "get-url", remote], cwd=cwd,
-                         capture_output=True, text=True)
-    url = out.stdout.strip()
-    if out.returncode != 0 or not url:
-        raise ForgeError("this clone has no %r remote" % remote)
-    norm = url.lower().rstrip("/")
-    if norm.endswith(".git"):
-        norm = norm[:-4]
-    if not norm.endswith(path.lower()):
-        raise ForgeError("remote %r is %s, expected a URL ending in %s"
-                         % (remote, url, path))
+    wrong host.
+
+    The host must match exactly and so must the whole path. This was a
+    suffix match on the URL, which accepted the right path on any host and
+    any path merely ending in the right one (evil-decentralized-mining/...).
+    The push URL is checked as well, since it can differ from the fetch URL
+    and is where the commits actually go."""
+    for args, what in ((["get-url"], "fetch"), (["get-url", "--push"], "push")):
+        out = subprocess.run(["git", "remote"] + args + [remote], cwd=cwd,
+                             capture_output=True, text=True)
+        url = out.stdout.strip()
+        if out.returncode != 0 or not url:
+            raise ForgeError("this clone has no %r remote" % remote)
+        got_host, got_path = split_remote_url(url)
+        if got_host != host.lower() or got_path != path.lower():
+            raise ForgeError("remote %r %s URL is %s, expected %s/%s"
+                             % (remote, what, url, host, path))
 
 
 def sha256_file(path):
@@ -217,7 +257,7 @@ class GitLab:
     def check_available(self):
         """Reachable, logged in, the id still names the expected path, and
         the remote of that name points at it."""
-        check_remote_url(self.remote, self.path)
+        check_remote_url(self.remote, "gitlab.com", self.path)
         proj = self.api("projects/%d" % self.id)
         if proj.get("path_with_namespace") != self.path:
             raise ForgeError(
@@ -353,7 +393,7 @@ class GitHub:
         return out
 
     def check_available(self):
-        check_remote_url(self.remote, self.repo)
+        check_remote_url(self.remote, "github.com", self.repo)
         out = self.gh("api", "repos/%s" % self.repo, check=False)
         if out.returncode != 0:
             raise ForgeError(

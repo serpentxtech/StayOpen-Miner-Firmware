@@ -308,6 +308,7 @@ const lang = {
         remote_ota_latest: "当前已是最新版本。",
         remote_ota_unreachable: "无法连接 GitLab，因此无法确定是否存在更新。这并不表示当前固件已是最新版本——请检查网络后重试。",
         remote_ota_no_release: "GitLab 已响应，但没有列出稳定版本，因此无法确定是否存在更新。这并不表示当前固件已是最新版本——请稍后重试。",
+        remote_ota_no_model: "GitLab 上的最新版本没有适用于此设备的固件，因此无法确定是否存在更新。这并不表示当前固件已是最新版本。",
         remote_ota_partial: "本次检查有一部分未能连接 GitLab，因此“未发现更新”只覆盖了成功响应的那一半。请重试。",
         remote_ota_new_web: "发现 Web 新版本",
         remote_ota_new_fw: "发现 Firmware 新版本",
